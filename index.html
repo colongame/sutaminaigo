@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>オンラインリアルタイム囲碁</title>
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+      background-color: #222;
+      color: #fff;
+      font-family: sans-serif;
+      user-select: none;
+    }
+    #lobby {
+      background: #333;
+      padding: 24px;
+      border-radius: 10px;
+      text-align: center;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+    }
+    #lobby input {
+      padding: 8px 12px;
+      font-size: 16px;
+      border-radius: 4px;
+      border: none;
+      margin-right: 8px;
+    }
+    #game-container {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+    }
+    .dashboard {
+      display: flex;
+      gap: 16px;
+      width: 570px;
+      max-width: 95vw;
+      margin-bottom: 10px;
+    }
+    .player-panel {
+      flex: 1;
+      background: #333;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 2px solid #555;
+      transition: all 0.2s;
+    }
+    .player-panel.me {
+      border-color: #4fc3f7;
+    }
+    .player-panel.genki {
+      border-color: #ffd700;
+      box-shadow: 0 0 15px rgba(255, 215, 0, 0.5);
+      background: #3d3518;
+    }
+    .player-header {
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+    .genki-badge {
+      color: #ffd700;
+      font-size: 12px;
+      display: none;
+    }
+    .player-panel.genki .genki-badge {
+      display: inline;
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .stamina-bar-bg {
+      width: 100%;
+      height: 14px;
+      background: #111;
+      border-radius: 7px;
+      overflow: hidden;
+      margin-bottom: 4px;
+    }
+    .stamina-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #4caf50;
+      transition: width 0.1s linear;
+    }
+    .player-panel.genki .stamina-bar-fill {
+      background: linear-gradient(90deg, #ff9800, #ffd700);
+    }
+    .controls-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 570px;
+      max-width: 95vw;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .btn-group {
+      display: flex;
+      gap: 8px;
+    }
+    #message-box {
+      color: #ff6b6b;
+      font-weight: bold;
+    }
+    button {
+      padding: 8px 16px;
+      font-size: 14px;
+      cursor: pointer;
+      background: #4caf50;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      font-weight: bold;
+    }
+    button.secondary {
+      background: #555;
+      padding: 5px 12px;
+      font-size: 13px;
+    }
+    button.bgm-on {
+      background: #d97706;
+    }
+    canvas {
+      max-width: 95vw;
+      height: auto;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+      cursor: pointer;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="lobby">
+  <h2>リアルタイム囲碁 オンライン</h2>
+  <p>対戦相手と同じ「合言葉」を入力して入室してください</p>
+  <input type="text" id="room-input" placeholder="例: igo123" value="room1">
+  <button id="join-btn">対局室に入る</button>
+</div>
+
+<div id="game-container">
+  <div class="dashboard">
+    <div class="player-panel" id="panel-1">
+      <div class="player-header">
+        <span id="name-1">● 黒 (待機中...)</span>
+        <span class="genki-badge">⚡元気玉(4s)</span>
+      </div>
+      <div class="stamina-bar-bg">
+        <div class="stamina-bar-fill" id="bar-1"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:13px;">
+        <span>スタミナ: <strong id="stamina-1">2</strong> / 10</span>
+        <span>アゲハマ: <strong id="cap-1">0</strong></span>
+      </div>
+    </div>
+
+    <div class="player-panel" id="panel-2">
+      <div class="player-header">
+        <span id="name-2">○ 白 (待機中...)</span>
+        <span class="genki-badge">⚡元気玉(4s)</span>
+      </div>
+      <div class="stamina-bar-bg">
+        <div class="stamina-bar-fill" id="bar-2"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:13px;">
+        <span>スタミナ: <strong id="stamina-2">2</strong> / 10</span>
+        <span>アゲハマ: <strong id="cap-2">0</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls-bar">
+    <span id="role-info">接続中...</span>
+    <span id="message-box"></span>
+    <div class="btn-group">
+      <button class="secondary bgm-on" id="bgm-btn">♪ BGM: ON</button>
+      <button class="secondary" id="reset-btn">盤面リセット</button>
+    </div>
+  </div>
+
+  <canvas id="goban" width="570" height="610"></canvas>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+  const canvas = document.getElementById('goban');
+  const ctx = canvas.getContext('2d');
+  const size = 19;
+  const padding = 30;
+  const cellW = (canvas.width - padding * 2) / (size - 1);
+  const cellH = (canvas.height - padding * 2) / (size - 1);
+
+  let myColor = 0; // 1: 黒, 2: 白, 0: 観戦
+  let board = Array.from({ length: size }, () => Array(size).fill(0));
+  let captures = { 1: 0, 2: 0 };
+  let lastMoves = { 1: null, 2: null };
+  let messageTimer = null;
+
+  // ==========================================
+  // 和風BGM & 碁石パチッ音（Web Audio API）
+  // 外部音声ファイル不要で自動生成
+  // ==========================================
+  let audioCtx = null;
+  let bgmPlaying = true;
+  let bgmTimer = null;
+
+  // 雅楽・琴風の五音音階（平調子・都節風：D, E, F, A, B, D5, E5, F5, A5）
+  const kotoScale = [293.66, 329.63, 349.23, 440.00, 493.88, 587.33, 659.25, 698.46, 880.00];
+  let noteStep = 0;
+
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  // 琴の撥弦音を合成
+  function playKotoNote(freq, duration = 2.2, volume = 0.06) {
+    if (!audioCtx || !bgmPlaying) return;
+    const now = audioCtx.currentTime;
+
+    const osc1 = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, now);
+    osc2.frequency.setValueAtTime(freq * 2, now); // 倍音
+
+    // 撥弦の瞬間だけわずかにピッチベンド
+    osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1800, now);
+    filter.frequency.exponentialRampToValueAtTime(300, now + duration);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + duration);
+    osc2.stop(now + duration);
+  }
+
+  // ゆったりとした和風フレーズをループ再生
+  function startBGM() {
+    initAudio();
+    if (bgmTimer) clearInterval(bgmTimer);
+
+    const melodyPattern = [0, 3, 2, 1, 3, 5, 4, 3, 2, 1, 0, -1, 3, 4, 5, 3];
+    bgmTimer = setInterval(() => {
+      if (!bgmPlaying) return;
+      const idx = melodyPattern[noteStep % melodyPattern.length];
+      if (idx >= 0) {
+        playKotoNote(kotoScale[idx], 2.5, 0.055);
+        // 時々低音の伴奏（五度下）を重ねる
+        if (noteStep % 4 === 0) {
+          playKotoNote(kotoScale[0] * 0.5, 3.5, 0.04);
+        }
+      }
+      noteStep++;
+    }, 950);
+  }
+
+  // 碁石を打つ「パチッ」という効果音
+  function playStoneSound(isCapture = false) {
+    if (!audioCtx || !bgmPlaying) return;
+    const now = audioCtx.currentTime;
+
+    // 1. 蛤碁石の硬質なクリック音
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(isCapture ? 1400 : 1150, now);
+    osc.frequency.exponentialRampToValueAtTime(180, now + 0.045);
+
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+
+    // 2. 榧（かや）盤の低い響き
+    const bodyOsc = audioCtx.createOscillator();
+    const bodyGain = audioCtx.createGain();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(210, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+
+    bodyGain.gain.setValueAtTime(0.22, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(audioCtx.destination);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.09);
+  }
+
+  document.getElementById('bgm-btn').addEventListener('click', (e) => {
+    initAudio();
+    bgmPlaying = !bgmPlaying;
+    e.target.textContent = bgmPlaying ? '♪ BGM: ON' : '♪ BGM: OFF';
+    e.target.classList.toggle('bgm-on', bgmPlaying);
+  });
+
+  // ==========================================
+
+  function showMessage(text) {
+    const box = document.getElementById('message-box');
+    box.textContent = text;
+    clearTimeout(messageTimer);
+    messageTimer = setTimeout(() => { box.textContent = ''; }, 1500);
+  }
+
+  document.getElementById('join-btn').addEventListener('click', () => {
+    const roomId = document.getElementById('room-input').value.trim();
+    if (!roomId) return;
+    startBGM(); // 入室ボタンのユーザー操作をきっかけにBGM開始
+    socket.emit('joinRoom', roomId);
+    document.getElementById('lobby').style.display = 'none';
+    document.getElementById('game-container').style.display = 'flex';
+  });
+
+  socket.on('assigned', ({ color, room }) => {
+    myColor = color;
+    board = room.board;
+    captures = room.captures;
+    lastMoves = room.lastMoves;
+
+    const roleText = color === 1 ? 'あなたは【黒】です' : color === 2 ? 'あなたは【白】です' : '観戦モードです';
+    document.getElementById('role-info').textContent = roleText;
+
+    if (color === 1 || color === 2) {
+      document.getElementById(`panel-${color}`).classList.add('me');
+    }
+    updateUI(room.players);
+    draw();
+  });
+
+  socket.on('playerStatus', ({ blackConnected, whiteConnected }) => {
+    document.getElementById('name-1').textContent = `● 黒 ${blackConnected ? (myColor === 1 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
+    document.getElementById('name-2').textContent = `○ 白 ${whiteConnected ? (myColor === 2 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
+  });
+
+  socket.on('syncState', ({ players, captures: serverCaps }) => {
+    captures = serverCaps;
+    updateUI(players);
+  });
+
+  socket.on('boardUpdated', (data) => {
+    board = data.board;
+    captures = data.captures;
+    lastMoves = data.lastMoves;
+    playStoneSound(data.capturedCount > 0);
+    updateUI(data.players);
+    draw();
+  });
+
+  socket.on('errorMsg', (msg) => {
+    showMessage(msg);
+  });
+
+  function updateUI(players) {
+    for (const pId of [1, 2]) {
+      const p = players[pId];
+      const panel = document.getElementById(`panel-${pId}`);
+      panel.classList.toggle('genki', p.isGenki);
+      document.getElementById(`stamina-${pId}`).textContent = p.stamina;
+      document.getElementById(`cap-${pId}`).textContent = captures[pId];
+
+      const interval = p.isGenki ? 4000 : 5000;
+      const pct = p.stamina >= 10 ? 100 : (p.chargeProgress / interval) * 100;
+      document.getElementById(`bar-${pId}`).style.width = `${pct}%`;
+    }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#dcb35c';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < size; i++) {
+      ctx.beginPath();
+      ctx.moveTo(padding, padding + i * cellH);
+      ctx.lineTo(canvas.width - padding, padding + i * cellH);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(padding + i * cellW, padding);
+      ctx.lineTo(padding + i * cellW, canvas.height - padding);
+      ctx.stroke();
+    }
+
+    const stars = [3, 9, 15];
+    ctx.fillStyle = '#000';
+    for (const x of stars) {
+      for (const y of stars) {
+        ctx.beginPath();
+        ctx.arc(padding + x * cellW, padding + y * cellH, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (board[y][x] === 0) continue;
+        const cx = padding + x * cellW;
+        const cy = padding + y * cellH;
+        const radius = cellW * 0.47;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = board[y][x] === 1 ? '#111' : '#fff';
+        ctx.fill();
+        ctx.strokeStyle = '#333';
+        ctx.stroke();
+
+        const isBlackLast = lastMoves[1] && lastMoves[1].x === x && lastMoves[1].y === y;
+        const isWhiteLast = lastMoves[2] && lastMoves[2].x === x && lastMoves[2].y === y;
+        if (isBlackLast || isWhiteLast) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius * 0.35, 0, Math.PI * 2);
+          ctx.strokeStyle = board[y][x] === 1 ? '#fff' : '#000';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        }
+      }
+    }
+  }
+
+  // 盤面クリック（スマホ・PC共通）
+  canvas.addEventListener('click', (e) => {
+    if (myColor !== 1 && myColor !== 2) return;
+    initAudio();
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const clickX = (e.clientX - rect.left) * scaleX;
+    const clickY = (e.clientY - rect.top) * scaleY;
+
+    const x = Math.round((clickX - padding) / cellW);
+    const y = Math.round((clickY - padding) / cellH);
+
+    if (x >= 0 && x < size && y >= 0 && y < size) {
+      socket.emit('playMove', { x, y });
+    }
+  });
+
+  document.getElementById('reset-btn').addEventListener('click', () => {
+    socket.emit('resetGame');
+  });
+</script>
+</body>
+</html>
