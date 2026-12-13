@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>オンラインリアルタイム囲碁</title>
+  <title>オンラインリアルタイム囲碁（複数人チーム戦＆観戦）</title>
   <style>
     body {
       display: flex;
@@ -16,6 +16,7 @@
       color: #fff;
       font-family: sans-serif;
       user-select: none;
+      padding: 12px 0;
     }
     #lobby {
       background: #333;
@@ -23,13 +24,50 @@
       border-radius: 10px;
       text-align: center;
       box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+      max-width: 92vw;
+    }
+    .form-row {
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .form-row label {
+      font-size: 12px;
+      color: #d1d5db;
     }
     #lobby input {
       padding: 8px 12px;
-      font-size: 16px;
+      font-size: 15px;
       border-radius: 4px;
       border: none;
-      margin-right: 8px;
+      width: 240px;
+    }
+    .lobby-buttons {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 14px;
+      margin-bottom: 16px;
+    }
+    .practice-link-box {
+      border-top: 1px solid #4b5563;
+      padding-top: 14px;
+    }
+    a.practice-btn {
+      display: inline-block;
+      padding: 8px 16px;
+      background: #0d9488;
+      color: #fff;
+      text-decoration: none;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: bold;
+    }
+    a.practice-btn:hover {
+      background: #0f766e;
     }
     #game-container {
       display: none;
@@ -41,7 +79,7 @@
       gap: 16px;
       width: 570px;
       max-width: 95vw;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .player-panel {
       flex: 1;
@@ -62,6 +100,7 @@
     .player-header {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       font-weight: bold;
       margin-bottom: 6px;
       font-size: 14px;
@@ -85,7 +124,7 @@
       background: #111;
       border-radius: 7px;
       overflow: hidden;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
     }
     .stamina-bar-fill {
       height: 100%;
@@ -96,26 +135,84 @@
     .player-panel.genki .stamina-bar-fill {
       background: linear-gradient(90deg, #ff9800, #ffd700);
     }
+    .member-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+      min-height: 22px;
+    }
+    .member-chip {
+      background: #222;
+      color: #e5e7eb;
+      border: 1px solid #4b5563;
+      border-radius: 10px;
+      padding: 2px 7px;
+      font-size: 11px;
+    }
+    .member-chip.self {
+      border-color: #4fc3f7;
+      color: #7dd3fc;
+      font-weight: bold;
+    }
+    .last-actor-line {
+      font-size: 11px;
+      color: #d1d5db;
+      margin-top: 5px;
+    }
     .controls-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
       width: 570px;
       max-width: 95vw;
       margin-bottom: 8px;
       font-size: 13px;
     }
+    .status-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .spectator-badge {
+      background: #374151;
+      color: #93c5fd;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: bold;
+      border: 1px solid #4b5563;
+    }
     .btn-group {
       display: flex;
-      gap: 8px;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .name-edit-inline {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .name-edit-inline input {
+      padding: 4px 8px;
+      font-size: 12px;
+      border-radius: 4px;
+      border: 1px solid #555;
+      background: #18181b;
+      color: #fff;
+      width: 110px;
     }
     #message-box {
       color: #ff6b6b;
       font-weight: bold;
     }
     button {
-      padding: 8px 16px;
-      font-size: 14px;
+      padding: 8px 14px;
+      font-size: 13px;
       cursor: pointer;
       background: #4caf50;
       color: #fff;
@@ -123,10 +220,26 @@
       border-radius: 4px;
       font-weight: bold;
     }
+    button.black-join {
+      background: #1f2937;
+      border: 1px solid #6b7280;
+    }
+    button.white-join {
+      background: #e5e7eb;
+      color: #111;
+    }
+    button.spectate-join {
+      background: #2563eb;
+    }
     button.secondary {
       background: #555;
-      padding: 5px 12px;
-      font-size: 13px;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+    button.seat-btn {
+      background: #0284c7;
+      padding: 4px 10px;
+      font-size: 12px;
     }
     button.bgm-on {
       background: #d97706;
@@ -138,52 +251,84 @@
       cursor: pointer;
       border-radius: 4px;
     }
+    canvas.spectator-mode {
+      cursor: default;
+    }
   </style>
 </head>
 <body>
 
 <div id="lobby">
   <h2>リアルタイム囲碁 オンライン</h2>
-  <p>対戦相手と同じ「合言葉」を入力して入室してください</p>
-  <input type="text" id="room-input" placeholder="例: igo123" value="room1">
-  <button id="join-btn">対局室に入る</button>
+  <p style="font-size:13px; color:#ccc;">名前と合言葉を入力して、黒チーム・白チーム・観戦から参加できます</p>
+  <div class="form-row">
+    <label for="name-input">対局者名（表示名）</label>
+    <input type="text" id="name-input" placeholder="例: 太郎" maxlength="16">
+  </div>
+  <div class="form-row">
+    <label for="room-input">ルーム合言葉</label>
+    <input type="text" id="room-input" placeholder="例: igo123" value="room1">
+  </div>
+  <div class="lobby-buttons">
+    <button id="auto-join-btn">おまかせ参加</button>
+    <button id="black-join-btn" class="black-join">● 黒チームへ</button>
+    <button id="white-join-btn" class="white-join">○ 白チームへ</button>
+    <button id="spectate-btn" class="spectate-join">👁 観戦する</button>
+  </div>
+  <div class="practice-link-box">
+    <a href="/practice.html" class="practice-btn">🥋 1人用 練習ページ（連結＆分断Bot戦）へ</a>
+  </div>
 </div>
 
 <div id="game-container">
   <div class="dashboard">
     <div class="player-panel" id="panel-1">
       <div class="player-header">
-        <span id="name-1">● 黒 (待機中...)</span>
+        <span id="name-1">● 黒チーム (0人)</span>
         <span class="genki-badge">⚡元気玉(4s)</span>
       </div>
       <div class="stamina-bar-bg">
         <div class="stamina-bar-fill" id="bar-1"></div>
       </div>
       <div style="display:flex; justify-content:space-between; font-size:13px;">
-        <span>スタミナ: <strong id="stamina-1">2</strong> / 10</span>
+        <span>共有スタミナ: <strong id="stamina-1">2</strong> / 10</span>
         <span>アゲハマ: <strong id="cap-1">0</strong></span>
       </div>
+      <div class="member-chips" id="members-1"></div>
+      <div class="last-actor-line" id="actor-1">最終着手: -</div>
     </div>
 
     <div class="player-panel" id="panel-2">
       <div class="player-header">
-        <span id="name-2">○ 白 (待機中...)</span>
+        <span id="name-2">○ 白チーム (0人)</span>
         <span class="genki-badge">⚡元気玉(4s)</span>
       </div>
       <div class="stamina-bar-bg">
         <div class="stamina-bar-fill" id="bar-2"></div>
       </div>
       <div style="display:flex; justify-content:space-between; font-size:13px;">
-        <span>スタミナ: <strong id="stamina-2">2</strong> / 10</span>
+        <span>共有スタミナ: <strong id="stamina-2">2</strong> / 10</span>
         <span>アゲハマ: <strong id="cap-2">0</strong></span>
       </div>
+      <div class="member-chips" id="members-2"></div>
+      <div class="last-actor-line" id="actor-2">最終着手: -</div>
     </div>
   </div>
 
   <div class="controls-bar">
-    <span id="role-info">接続中...</span>
+    <div class="status-badges">
+      <span id="role-info">接続中...</span>
+      <span class="spectator-badge" id="spectator-count" title="">👁 観戦: 0人</span>
+    </div>
     <span id="message-box"></span>
     <div class="btn-group">
+      <div class="name-edit-inline">
+        <input type="text" id="ingame-name-input" placeholder="名前変更" maxlength="16">
+        <button class="secondary" id="update-name-btn">名前変更</button>
+      </div>
+      <button class="seat-btn" id="seat-1-btn" style="display:none;">● 黒へ参加</button>
+      <button class="seat-btn" id="seat-2-btn" style="display:none;">○ 白へ参加</button>
+      <button class="secondary" id="leave-seat-btn" style="display:none;">👁 観戦へ</button>
       <button class="secondary bgm-on" id="bgm-btn">♪ BGM: ON</button>
       <button class="secondary" id="reset-btn">盤面リセット</button>
     </div>
@@ -202,21 +347,29 @@
   const cellW = (canvas.width - padding * 2) / (size - 1);
   const cellH = (canvas.height - padding * 2) / (size - 1);
 
-  let myColor = 0; // 1: 黒, 2: 白, 0: 観戦
+  const savedName = localStorage.getItem('igoPlayerName') || '';
+  document.getElementById('name-input').value = savedName;
+  document.getElementById('ingame-name-input').value = savedName;
+
+  let myColor = 0;
+  let myName = savedName || 'プレイヤー';
+  let latestStatus = {
+    blackCount: 0,
+    whiteCount: 0,
+    spectatorCount: 0,
+    blackMembers: [],
+    whiteMembers: [],
+    spectatorMembers: []
+  };
   let board = Array.from({ length: size }, () => Array(size).fill(0));
   let captures = { 1: 0, 2: 0 };
   let lastMoves = { 1: null, 2: null };
+  let lastActors = { 1: null, 2: null };
   let messageTimer = null;
 
-  // ==========================================
-  // 和風BGM & 碁石パチッ音（Web Audio API）
-  // 外部音声ファイル不要で自動生成
-  // ==========================================
   let audioCtx = null;
   let bgmPlaying = true;
   let bgmTimer = null;
-
-  // 雅楽・琴風の五音音階（平調子・都節風：D, E, F, A, B, D5, E5, F5, A5）
   const kotoScale = [293.66, 329.63, 349.23, 440.00, 493.88, 587.33, 659.25, 698.46, 880.00];
   let noteStep = 0;
 
@@ -229,7 +382,6 @@
     }
   }
 
-  // 琴の撥弦音を合成
   function playKotoNote(freq, duration = 2.2, volume = 0.06) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
@@ -242,9 +394,7 @@
     osc1.type = 'triangle';
     osc2.type = 'sine';
     osc1.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 2, now); // 倍音
-
-    // 撥弦の瞬間だけわずかにピッチベンド
+    osc2.frequency.setValueAtTime(freq * 2, now);
     osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
 
     filter.type = 'lowpass';
@@ -266,7 +416,6 @@
     osc2.stop(now + duration);
   }
 
-  // ゆったりとした和風フレーズをループ再生
   function startBGM() {
     initAudio();
     if (bgmTimer) clearInterval(bgmTimer);
@@ -277,7 +426,6 @@
       const idx = melodyPattern[noteStep % melodyPattern.length];
       if (idx >= 0) {
         playKotoNote(kotoScale[idx], 2.5, 0.055);
-        // 時々低音の伴奏（五度下）を重ねる
         if (noteStep % 4 === 0) {
           playKotoNote(kotoScale[0] * 0.5, 3.5, 0.04);
         }
@@ -286,12 +434,10 @@
     }, 950);
   }
 
-  // 碁石を打つ「パチッ」という効果音
   function playStoneSound(isCapture = false) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
 
-    // 1. 蛤碁石の硬質なクリック音
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -306,7 +452,6 @@
     osc.start(now);
     osc.stop(now + 0.055);
 
-    // 2. 榧（かや）盤の低い響き
     const bodyOsc = audioCtx.createOscillator();
     const bodyGain = audioCtx.createGain();
     bodyOsc.type = 'triangle';
@@ -329,74 +474,156 @@
     e.target.classList.toggle('bgm-on', bgmPlaying);
   });
 
-  // ==========================================
-
   function showMessage(text) {
     const box = document.getElementById('message-box');
     box.textContent = text;
     clearTimeout(messageTimer);
-    messageTimer = setTimeout(() => { box.textContent = ''; }, 1500);
+    messageTimer = setTimeout(() => { box.textContent = ''; }, 1800);
   }
 
-  document.getElementById('join-btn').addEventListener('click', () => {
+  function enterRoom(team) {
     const roomId = document.getElementById('room-input').value.trim();
     if (!roomId) return;
-    startBGM(); // 入室ボタンのユーザー操作をきっかけにBGM開始
-    socket.emit('joinRoom', roomId);
+    const rawName = document.getElementById('name-input').value.trim();
+    if (rawName) {
+      localStorage.setItem('igoPlayerName', rawName);
+    }
+    document.getElementById('ingame-name-input').value = rawName;
+    startBGM();
+    socket.emit('joinRoom', { roomId, playerName: rawName, team });
     document.getElementById('lobby').style.display = 'none';
     document.getElementById('game-container').style.display = 'flex';
+  }
+
+  document.getElementById('auto-join-btn').addEventListener('click', () => enterRoom('auto'));
+  document.getElementById('black-join-btn').addEventListener('click', () => enterRoom(1));
+  document.getElementById('white-join-btn').addEventListener('click', () => enterRoom(2));
+  document.getElementById('spectate-btn').addEventListener('click', () => enterRoom(0));
+
+  document.getElementById('update-name-btn').addEventListener('click', () => {
+    const rawName = document.getElementById('ingame-name-input').value.trim();
+    if (rawName) {
+      localStorage.setItem('igoPlayerName', rawName);
+    }
+    socket.emit('updateName', rawName);
   });
 
-  socket.on('assigned', ({ color, room }) => {
+  function renderMemberChips(containerId, members) {
+    const el = document.getElementById(containerId);
+    el.innerHTML = '';
+    if (!members || members.length === 0) {
+      const empty = document.createElement('span');
+      empty.style.fontSize = '11px';
+      empty.style.color = '#9ca3af';
+      empty.textContent = 'メンバーなし';
+      el.appendChild(empty);
+      return;
+    }
+    for (const m of members) {
+      const chip = document.createElement('span');
+      chip.className = 'member-chip' + (m.id === socket.id ? ' self' : '');
+      chip.textContent = m.name + (m.id === socket.id ? ' (自分)' : '');
+      el.appendChild(chip);
+    }
+  }
+
+  function refreshActorsUI() {
+    document.getElementById('actor-1').textContent = `最終着手: ${lastActors[1] || '-'}`;
+    document.getElementById('actor-2').textContent = `最終着手: ${lastActors[2] || '-'}`;
+  }
+
+  function refreshRoleControls() {
+    const { blackCount, whiteCount, spectatorCount, blackMembers, whiteMembers, spectatorMembers } = latestStatus;
+    document.getElementById('name-1').textContent = `● 黒チーム (${blackCount}人)${myColor === 1 ? ' ★自軍' : ''}`;
+    document.getElementById('name-2').textContent = `○ 白チーム (${whiteCount}人)${myColor === 2 ? ' ★自軍' : ''}`;
+
+    const specBadge = document.getElementById('spectator-count');
+    specBadge.textContent = `👁 観戦: ${spectatorCount}人`;
+    specBadge.title = spectatorMembers && spectatorMembers.length > 0
+      ? '観戦者: ' + spectatorMembers.map(m => m.name).join(', ')
+      : '';
+
+    renderMemberChips('members-1', blackMembers);
+    renderMemberChips('members-2', whiteMembers);
+
+    document.getElementById('panel-1').classList.toggle('me', myColor === 1);
+    document.getElementById('panel-2').classList.toggle('me', myColor === 2);
+    canvas.classList.toggle('spectator-mode', myColor === 0);
+
+    const roleText = myColor === 1
+      ? `【${myName}】黒チーム`
+      : myColor === 2
+        ? `【${myName}】白チーム`
+        : `【${myName}】👁 観戦中`;
+    document.getElementById('role-info').textContent = roleText;
+
+    document.getElementById('seat-1-btn').style.display = myColor !== 1 ? 'inline-block' : 'none';
+    document.getElementById('seat-2-btn').style.display = myColor !== 2 ? 'inline-block' : 'none';
+
+    document.getElementById('leave-seat-btn').style.display = (myColor === 1 || myColor === 2) ? 'inline-block' : 'none';
+    document.getElementById('reset-btn').style.display = (myColor === 1 || myColor === 2) ? 'inline-block' : 'none';
+  }
+
+  socket.on('assigned', ({ color, myName: serverName, room }) => {
     myColor = color;
+    if (serverName) {
+      myName = serverName;
+      document.getElementById('ingame-name-input').value = serverName;
+    }
     board = room.board;
     captures = room.captures;
     lastMoves = room.lastMoves;
+    if (room.lastActors) lastActors = room.lastActors;
 
-    const roleText = color === 1 ? 'あなたは【黒】です' : color === 2 ? 'あなたは【白】です' : '観戦モードです';
-    document.getElementById('role-info').textContent = roleText;
-
-    if (color === 1 || color === 2) {
-      document.getElementById(`panel-${color}`).classList.add('me');
-    }
-    updateUI(room.players);
+    refreshRoleControls();
+    refreshActorsUI();
+    updateUI(room.teams);
     draw();
   });
 
-  socket.on('playerStatus', ({ blackConnected, whiteConnected }) => {
-    document.getElementById('name-1').textContent = `● 黒 ${blackConnected ? (myColor === 1 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
-    document.getElementById('name-2').textContent = `○ 白 ${whiteConnected ? (myColor === 2 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
+  socket.on('playerStatus', (status) => {
+    latestStatus = status;
+    const me = [...(status.blackMembers || []), ...(status.whiteMembers || []), ...(status.spectatorMembers || [])]
+      .find(m => m.id === socket.id);
+    if (me) myName = me.name;
+    refreshRoleControls();
   });
 
-  socket.on('syncState', ({ players, captures: serverCaps }) => {
+  socket.on('syncState', ({ teams, captures: serverCaps }) => {
     captures = serverCaps;
-    updateUI(players);
+    updateUI(teams);
   });
 
   socket.on('boardUpdated', (data) => {
     board = data.board;
     captures = data.captures;
     lastMoves = data.lastMoves;
+    if (data.lastActors) lastActors = data.lastActors;
     playStoneSound(data.capturedCount > 0);
-    updateUI(data.players);
+    refreshActorsUI();
+    updateUI(data.teams);
     draw();
+    if (data.lastMoveInfo) {
+      const teamLabel = data.lastMoveInfo.color === 1 ? '黒' : '白';
+      showMessage(`${teamLabel}: ${data.lastMoveInfo.name} が着手`);
+    }
   });
 
   socket.on('errorMsg', (msg) => {
     showMessage(msg);
   });
 
-  function updateUI(players) {
-    for (const pId of [1, 2]) {
-      const p = players[pId];
-      const panel = document.getElementById(`panel-${pId}`);
-      panel.classList.toggle('genki', p.isGenki);
-      document.getElementById(`stamina-${pId}`).textContent = p.stamina;
-      document.getElementById(`cap-${pId}`).textContent = captures[pId];
+  function updateUI(teams) {
+    for (const tId of [1, 2]) {
+      const t = teams[tId];
+      const panel = document.getElementById(`panel-${tId}`);
+      panel.classList.toggle('genki', t.isGenki);
+      document.getElementById(`stamina-${tId}`).textContent = t.stamina;
+      document.getElementById(`cap-${tId}`).textContent = captures[tId];
 
-      const interval = p.isGenki ? 4000 : 5000;
-      const pct = p.stamina >= 10 ? 100 : (p.chargeProgress / interval) * 100;
-      document.getElementById(`bar-${pId}`).style.width = `${pct}%`;
+      const interval = t.isGenki ? 4000 : 5000;
+      const pct = t.stamina >= 10 ? 100 : (t.chargeProgress / interval) * 100;
+      document.getElementById(`bar-${tId}`).style.width = `${pct}%`;
     }
   }
 
@@ -456,10 +683,9 @@
     }
   }
 
-  // 盤面クリック（スマホ・PC共通）
   canvas.addEventListener('click', (e) => {
-    if (myColor !== 1 && myColor !== 2) return;
     initAudio();
+    if (myColor !== 1 && myColor !== 2) return;
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
@@ -474,9 +700,10 @@
     }
   });
 
-  document.getElementById('reset-btn').addEventListener('click', () => {
-    socket.emit('resetGame');
-  });
+  document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('switchRole', 1));
+  document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('switchRole', 2));
+  document.getElementById('leave-seat-btn').addEventListener('click', () => socket.emit('switchRole', 0));
+  document.getElementById('reset-btn').addEventListener('click', () => socket.emit('resetGame'));
 </script>
 </body>
 </html>

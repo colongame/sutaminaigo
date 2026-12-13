@@ -25,6 +25,8 @@ function createRoomState() {
     captures: { 1: 0, 2: 0 },
     recentBoards: [],
     lastMoves: { 1: null, 2: null },
+    lastActors: { 1: null, 2: null },
+    users: {}, // socketId -> { name, role } (role: 1=黒, 2=白, 0=観戦)
     teams: {
       1: { members: new Set(), stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false },
       2: { members: new Set(), stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false }
@@ -32,6 +34,12 @@ function createRoomState() {
     spectators: new Set(),
     lastTick: now
   };
+}
+
+function sanitizeName(rawName, fallbackNum) {
+  if (typeof rawName !== 'string') return `プレイヤー${fallbackNum}`;
+  const trimmed = rawName.trim().slice(0, 16);
+  return trimmed || `プレイヤー${fallbackNum}`;
 }
 
 function serializeTeams(teams) {
@@ -51,13 +59,31 @@ function serializeTeams(teams) {
   };
 }
 
+function getMemberList(room, setObj) {
+  const list = [];
+  for (const sid of setObj) {
+    const u = room.users[sid];
+    if (u) {
+      list.push({ id: sid, name: u.name });
+    }
+  }
+  return list;
+}
+
 function broadcastRoomStatus(roomId) {
   const room = rooms[roomId];
   if (!room) return;
+  const blackMembers = getMemberList(room, room.teams[1].members);
+  const whiteMembers = getMemberList(room, room.teams[2].members);
+  const spectatorMembers = getMemberList(room, room.spectators);
+
   io.to(roomId).emit('playerStatus', {
-    blackCount: room.teams[1].members.size,
-    whiteCount: room.teams[2].members.size,
-    spectatorCount: room.spectators.size
+    blackCount: blackMembers.length,
+    whiteCount: whiteMembers.length,
+    spectatorCount: spectatorMembers.length,
+    blackMembers,
+    whiteMembers,
+    spectatorMembers
   });
 }
 
@@ -100,7 +126,6 @@ function getGroupAndLiberties(targetBoard, startX, startY) {
   return { stones, liberties: liberties.size };
 }
 
-// サーバー側で全ルームのチーム共有スタミナをリアルタイム更新（100msごと）
 setInterval(() => {
   const now = Date.now();
   for (const roomId in rooms) {
@@ -108,7 +133,6 @@ setInterval(() => {
     const dt = now - room.lastTick;
     room.lastTick = now;
 
-    // 両陣営に1人以上いる時だけ時間を進める
     if (room.teams[1].members.size === 0 || room.teams[2].members.size === 0) continue;
 
     for (const tId of [1, 2]) {
@@ -136,8 +160,7 @@ setInterval(() => {
 }, 100);
 
 io.on('connection', (socket) => {
-  // ルーム参加（team: 1=黒, 2=白, 0=観戦, 'auto'=人数の少ない陣営へ自動配置）
-  socket.on('joinRoom', ({ roomId, team = 'auto' }) => {
+  socket.on('joinRoom', ({ roomId, playerName, team = 'auto' }) => {
     if (!roomId) return;
     socket.join(roomId);
     socket.roomId = roomId;
@@ -154,11 +177,13 @@ io.on('connection', (socket) => {
     if (team === 1 || team === 2) {
       assignedColor = team;
     } else if (team === 'auto') {
-      // 人数が少ない方のチームへ自動割り当て（同数なら黒優先）
       assignedColor = room.teams[1].members.size <= room.teams[2].members.size ? 1 : 2;
     } else {
       assignedColor = 0;
     }
+
+    const cleanName = sanitizeName(playerName, Object.keys(room.users).length + 1);
+    room.users[socket.id] = { name: cleanName, role: assignedColor };
 
     if (assignedColor === 1 || assignedColor === 2) {
       room.teams[assignedColor].members.add(socket.id);
@@ -176,17 +201,28 @@ io.on('connection', (socket) => {
 
     socket.emit('assigned', {
       color: assignedColor,
+      myName: cleanName,
       room: {
         board: room.board,
         captures: room.captures,
         lastMoves: room.lastMoves,
+        lastActors: room.lastActors,
         teams: serializeTeams(room.teams)
       }
     });
     broadcastRoomStatus(roomId);
   });
 
-  // 陣営変更・観戦切替（targetColor: 1=黒チーム, 2=白チーム, 0=観戦）
+  socket.on('updateName', (newName) => {
+    const roomId = socket.roomId;
+    const room = rooms[roomId];
+    if (!room || !room.users[socket.id]) return;
+
+    const currentFallback = Object.keys(room.users).length;
+    room.users[socket.id].name = sanitizeName(newName, currentFallback);
+    broadcastRoomStatus(roomId);
+  });
+
   socket.on('switchRole', (targetColor) => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
@@ -195,6 +231,12 @@ io.on('connection', (socket) => {
 
     const wasReady = room.teams[1].members.size > 0 && room.teams[2].members.size > 0;
     removeFromAllRoles(room, socket.id);
+
+    if (!room.users[socket.id]) {
+      room.users[socket.id] = { name: `プレイヤー${Object.keys(room.users).length + 1}`, role: targetColor };
+    } else {
+      room.users[socket.id].role = targetColor;
+    }
 
     if (targetColor === 1 || targetColor === 2) {
       room.teams[targetColor].members.add(socket.id);
@@ -212,24 +254,25 @@ io.on('connection', (socket) => {
 
     socket.emit('assigned', {
       color: targetColor,
+      myName: room.users[socket.id].name,
       room: {
         board: room.board,
         captures: room.captures,
         lastMoves: room.lastMoves,
+        lastActors: room.lastActors,
         teams: serializeTeams(room.teams)
       }
     });
     broadcastRoomStatus(roomId);
   });
 
-  // 着手リクエスト（同陣営の複数人が同時打ちしても早い者勝ちで処理）
   socket.on('playMove', ({ x, y }) => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
     if (!room) return;
 
     const color = getSocketTeam(room, socket.id);
-    if (color === 0) return; // 観戦者は打てない
+    if (color === 0) return;
 
     if (room.teams[1].members.size === 0 || room.teams[2].members.size === 0) {
       socket.emit('errorMsg', '相手チームの参加を待っています');
@@ -237,11 +280,8 @@ io.on('connection', (socket) => {
     }
 
     const team = room.teams[color];
-
-    // すでに石がある（味方・敵の同時打ちで先に着弾した場合）
     if (room.board[y][x] !== 0) return;
 
-    // チーム共有スタミナ確認
     if (team.stamina < 1) {
       socket.emit('errorMsg', 'チームのスタミナが足りません！');
       return;
@@ -279,7 +319,8 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // 着手確定：チームのスタミナを消費＆元気玉タイマーリセット
+    const actorName = room.users[socket.id]?.name || `プレイヤー`;
+
     team.stamina -= 1;
     team.lastPlayTime = Date.now();
     team.isGenki = false;
@@ -290,17 +331,19 @@ io.on('connection', (socket) => {
     room.board = nextBoard;
     room.captures[color] += capturedCount;
     room.lastMoves[color] = { x, y };
+    room.lastActors[color] = actorName;
 
     io.to(roomId).emit('boardUpdated', {
       board: room.board,
       captures: room.captures,
       lastMoves: room.lastMoves,
+      lastActors: room.lastActors,
       teams: serializeTeams(room.teams),
-      capturedCount
+      capturedCount,
+      lastMoveInfo: { color, name: actorName, x, y }
     });
   });
 
-  // リセットリクエスト（対局チームメンバーのみ許可）
   socket.on('resetGame', () => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
@@ -313,28 +356,32 @@ io.on('connection', (socket) => {
     const t1Members = room.teams[1].members;
     const t2Members = room.teams[2].members;
     const currentSpectators = room.spectators;
+    const currentUsers = room.users;
 
     rooms[roomId] = createRoomState();
     rooms[roomId].teams[1].members = t1Members;
     rooms[roomId].teams[2].members = t2Members;
     rooms[roomId].spectators = currentSpectators;
+    rooms[roomId].users = currentUsers;
 
     io.to(roomId).emit('boardUpdated', {
       board: rooms[roomId].board,
       captures: rooms[roomId].captures,
       lastMoves: rooms[roomId].lastMoves,
+      lastActors: rooms[roomId].lastActors,
       teams: serializeTeams(rooms[roomId].teams),
-      capturedCount: 0
+      capturedCount: 0,
+      lastMoveInfo: null
     });
   });
 
-  // 切断処理
   socket.on('disconnect', () => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
     if (!room) return;
 
     removeFromAllRoles(room, socket.id);
+    delete room.users[socket.id];
     broadcastRoomStatus(roomId);
 
     if (room.teams[1].members.size === 0 && room.teams[2].members.size === 0 && room.spectators.size === 0) {
