@@ -29,8 +29,19 @@ function createRoomState() {
       1: { id: null, stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false },
       2: { id: null, stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false }
     },
+    spectators: new Set(),
     lastTick: now
   };
+}
+
+function broadcastRoomStatus(roomId) {
+  const room = rooms[roomId];
+  if (!room) return;
+  io.to(roomId).emit('playerStatus', {
+    blackConnected: !!room.players[1].id,
+    whiteConnected: !!room.players[2].id,
+    spectatorCount: room.spectators.size
+  });
 }
 
 function getGroupAndLiberties(targetBoard, startX, startY) {
@@ -88,7 +99,7 @@ setInterval(() => {
       }
     }
 
-    // クライアントへ最新状態を同期
+    // 対局者・観戦者全員へ最新状態を同期
     io.to(roomId).emit('syncState', {
       players: room.players,
       captures: room.captures
@@ -97,8 +108,8 @@ setInterval(() => {
 }, 100);
 
 io.on('connection', (socket) => {
-  // ルーム参加
-  socket.on('joinRoom', (roomId) => {
+  // ルーム参加（preferSpectate: true なら空席があっても観戦者として入室）
+  socket.on('joinRoom', ({ roomId, preferSpectate = false }) => {
     if (!roomId) return;
     socket.join(roomId);
     socket.roomId = roomId;
@@ -109,46 +120,124 @@ io.on('connection', (socket) => {
     const room = rooms[roomId];
 
     let assignedColor = 0; // 0は観戦
-    if (!room.players[1].id) {
-      room.players[1].id = socket.id;
-      assignedColor = 1;
-    } else if (!room.players[2].id) {
-      room.players[2].id = socket.id;
-      assignedColor = 2;
+    if (!preferSpectate) {
+      if (!room.players[1].id) {
+        room.players[1].id = socket.id;
+        assignedColor = 1;
+      } else if (!room.players[2].id) {
+        room.players[2].id = socket.id;
+        assignedColor = 2;
+      }
+    }
+
+    if (assignedColor === 0) {
+      room.spectators.add(socket.id);
     }
 
     // 2人揃った瞬間にタイマーリセットして開始
-    if (room.players[1].id && room.players[2].id) {
+    if (assignedColor !== 0 && room.players[1].id && room.players[2].id) {
       const now = Date.now();
       room.lastTick = now;
       room.players[1].lastPlayTime = now;
       room.players[2].lastPlayTime = now;
     }
 
-    socket.emit('assigned', { color: assignedColor, room });
-    io.to(roomId).emit('playerStatus', {
-      blackConnected: !!room.players[1].id,
-      whiteConnected: !!room.players[2].id
+    socket.emit('assigned', {
+      color: assignedColor,
+      room: {
+        board: room.board,
+        captures: room.captures,
+        lastMoves: room.lastMoves,
+        players: room.players
+      }
     });
+    broadcastRoomStatus(roomId);
   });
 
-  // 着手リクエスト（サーバー到着順＝早い者勝ちで処理）
+  // 観戦者から空席（黒または白）への着席リクエスト
+  socket.on('takeSeat', (seatColor) => {
+    const roomId = socket.roomId;
+    const room = rooms[roomId];
+    if (!room) return;
+    if (seatColor !== 1 && seatColor !== 2) return;
+
+    // すでに対局者の場合は無視
+    if (room.players[1].id === socket.id || room.players[2].id === socket.id) return;
+
+    // 指定席が空いていれば着席
+    if (!room.players[seatColor].id) {
+      room.spectators.delete(socket.id);
+      room.players[seatColor].id = socket.id;
+
+      if (room.players[1].id && room.players[2].id) {
+        const now = Date.now();
+        room.lastTick = now;
+        room.players[1].lastPlayTime = now;
+        room.players[2].lastPlayTime = now;
+      }
+
+      socket.emit('assigned', {
+        color: seatColor,
+        room: {
+          board: room.board,
+          captures: room.captures,
+          lastMoves: room.lastMoves,
+          players: room.players
+        }
+      });
+      broadcastRoomStatus(roomId);
+    } else {
+      socket.emit('errorMsg', 'すでに他のプレイヤーが着席しています');
+    }
+  });
+
+  // 対局者から観戦へ席を譲るリクエスト
+  socket.on('leaveSeat', () => {
+    const roomId = socket.roomId;
+    const room = rooms[roomId];
+    if (!room) return;
+
+    let changed = false;
+    if (room.players[1].id === socket.id) {
+      room.players[1].id = null;
+      changed = true;
+    } else if (room.players[2].id === socket.id) {
+      room.players[2].id = null;
+      changed = true;
+    }
+
+    if (changed) {
+      room.spectators.add(socket.id);
+      socket.emit('assigned', {
+        color: 0,
+        room: {
+          board: room.board,
+          captures: room.captures,
+          lastMoves: room.lastMoves,
+          players: room.players
+        }
+      });
+      broadcastRoomStatus(roomId);
+    }
+  });
+
+  // 着手リクエスト（対局者のみ有効・観戦者はブロック）
   socket.on('playMove', ({ x, y }) => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
     if (!room) return;
+
+    // プレイヤー判定（観戦者はここで弾かれる）
+    let color = 0;
+    if (room.players[1].id === socket.id) color = 1;
+    else if (room.players[2].id === socket.id) color = 2;
+    if (color === 0) return;
 
     // 2人揃っていない場合は打てない
     if (!room.players[1].id || !room.players[2].id) {
       socket.emit('errorMsg', '対戦相手の入室を待っています');
       return;
     }
-
-    // プレイヤー判定
-    let color = 0;
-    if (room.players[1].id === socket.id) color = 1;
-    else if (room.players[2].id === socket.id) color = 2;
-    if (color === 0) return;
 
     const p = room.players[color];
 
@@ -208,7 +297,7 @@ io.on('connection', (socket) => {
     room.captures[color] += capturedCount;
     room.lastMoves[color] = { x, y };
 
-    // 盤面更新を全員に即座にブロードキャスト
+    // 盤面更新を対局者・観戦者全員に即座にブロードキャスト
     io.to(roomId).emit('boardUpdated', {
       board: room.board,
       captures: room.captures,
@@ -218,17 +307,24 @@ io.on('connection', (socket) => {
     });
   });
 
-  // リセットリクエスト
+  // リセットリクエスト（対局者のみ許可）
   socket.on('resetGame', () => {
     const roomId = socket.roomId;
     const room = rooms[roomId];
     if (!room) return;
+    if (room.players[1].id !== socket.id && room.players[2].id !== socket.id) {
+      socket.emit('errorMsg', '観戦者は盤面リセットできません');
+      return;
+    }
 
     const p1Id = room.players[1].id;
     const p2Id = room.players[2].id;
+    const currentSpectators = room.spectators;
+
     rooms[roomId] = createRoomState();
     rooms[roomId].players[1].id = p1Id;
     rooms[roomId].players[2].id = p2Id;
+    rooms[roomId].spectators = currentSpectators;
 
     io.to(roomId).emit('boardUpdated', {
       board: rooms[roomId].board,
@@ -247,14 +343,12 @@ io.on('connection', (socket) => {
 
     if (room.players[1].id === socket.id) room.players[1].id = null;
     if (room.players[2].id === socket.id) room.players[2].id = null;
+    room.spectators.delete(socket.id);
 
-    io.to(roomId).emit('playerStatus', {
-      blackConnected: !!room.players[1].id,
-      whiteConnected: !!room.players[2].id
-    });
+    broadcastRoomStatus(roomId);
 
-    // 誰もいなくなったらルーム削除
-    if (!room.players[1].id && !room.players[2].id) {
+    // 対局者も観戦者もいなくなったらルーム削除
+    if (!room.players[1].id && !room.players[2].id && room.spectators.size === 0) {
       delete rooms[roomId];
     }
   });

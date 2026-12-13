@@ -1,11 +1,9 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2894467257092192"
-     crossorigin="anonymous"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>オンラインリアルタイム囲碁</title>
+  <title>オンラインリアルタイム囲碁（観戦対応）</title>
   <style>
     body {
       display: flex;
@@ -25,13 +23,21 @@
       border-radius: 10px;
       text-align: center;
       box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+      max-width: 90vw;
     }
     #lobby input {
       padding: 8px 12px;
       font-size: 16px;
       border-radius: 4px;
       border: none;
-      margin-right: 8px;
+      margin-bottom: 12px;
+      width: 220px;
+    }
+    .lobby-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
     }
     #game-container {
       display: none;
@@ -64,6 +70,7 @@
     .player-header {
       display: flex;
       justify-content: space-between;
+      align-items: center;
       font-weight: bold;
       margin-bottom: 6px;
       font-size: 14px;
@@ -102,14 +109,31 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
       width: 570px;
       max-width: 95vw;
       margin-bottom: 8px;
       font-size: 13px;
     }
+    .status-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .spectator-badge {
+      background: #374151;
+      color: #93c5fd;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: bold;
+      border: 1px solid #4b5563;
+    }
     .btn-group {
       display: flex;
-      gap: 8px;
+      gap: 6px;
+      flex-wrap: wrap;
     }
     #message-box {
       color: #ff6b6b;
@@ -125,10 +149,18 @@
       border-radius: 4px;
       font-weight: bold;
     }
+    button.spectate-join {
+      background: #2563eb;
+    }
     button.secondary {
       background: #555;
-      padding: 5px 12px;
-      font-size: 13px;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+    button.seat-btn {
+      background: #0284c7;
+      padding: 4px 10px;
+      font-size: 12px;
     }
     button.bgm-on {
       background: #d97706;
@@ -140,15 +172,23 @@
       cursor: pointer;
       border-radius: 4px;
     }
+    canvas.spectator-mode {
+      cursor: default;
+    }
   </style>
 </head>
 <body>
 
 <div id="lobby">
   <h2>リアルタイム囲碁 オンライン</h2>
-  <p>対戦相手と同じ「合言葉」を入力して入室してください</p>
-  <input type="text" id="room-input" placeholder="例: igo123" value="room1">
-  <button id="join-btn">対局室に入る</button>
+  <p>対戦相手・観戦者と同じ「合言葉」を入力してください</p>
+  <div>
+    <input type="text" id="room-input" placeholder="例: igo123" value="room1">
+  </div>
+  <div class="lobby-buttons">
+    <button id="join-btn">対局する（空席へ自動着席）</button>
+    <button id="spectate-btn" class="spectate-join">👁 観戦者として入る</button>
+  </div>
 </div>
 
 <div id="game-container">
@@ -183,9 +223,15 @@
   </div>
 
   <div class="controls-bar">
-    <span id="role-info">接続中...</span>
+    <div class="status-badges">
+      <span id="role-info">接続中...</span>
+      <span class="spectator-badge" id="spectator-count">👁 観戦: 0人</span>
+    </div>
     <span id="message-box"></span>
-    <div class="btn-group">
+    <div class="btn-group" id="action-buttons">
+      <button class="seat-btn" id="seat-1-btn" style="display:none;">● 黒に座る</button>
+      <button class="seat-btn" id="seat-2-btn" style="display:none;">○ 白に座る</button>
+      <button class="secondary" id="leave-seat-btn" style="display:none;">観戦に回る</button>
       <button class="secondary bgm-on" id="bgm-btn">♪ BGM: ON</button>
       <button class="secondary" id="reset-btn">盤面リセット</button>
     </div>
@@ -205,6 +251,7 @@
   const cellH = (canvas.height - padding * 2) / (size - 1);
 
   let myColor = 0; // 1: 黒, 2: 白, 0: 観戦
+  let latestStatus = { blackConnected: false, whiteConnected: false, spectatorCount: 0 };
   let board = Array.from({ length: size }, () => Array(size).fill(0));
   let captures = { 1: 0, 2: 0 };
   let lastMoves = { 1: null, 2: null };
@@ -212,13 +259,10 @@
 
   // ==========================================
   // 和風BGM & 碁石パチッ音（Web Audio API）
-  // 外部音声ファイル不要で自動生成
   // ==========================================
   let audioCtx = null;
   let bgmPlaying = true;
   let bgmTimer = null;
-
-  // 雅楽・琴風の五音音階（平調子・都節風：D, E, F, A, B, D5, E5, F5, A5）
   const kotoScale = [293.66, 329.63, 349.23, 440.00, 493.88, 587.33, 659.25, 698.46, 880.00];
   let noteStep = 0;
 
@@ -231,7 +275,6 @@
     }
   }
 
-  // 琴の撥弦音を合成
   function playKotoNote(freq, duration = 2.2, volume = 0.06) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
@@ -244,9 +287,7 @@
     osc1.type = 'triangle';
     osc2.type = 'sine';
     osc1.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 2, now); // 倍音
-
-    // 撥弦の瞬間だけわずかにピッチベンド
+    osc2.frequency.setValueAtTime(freq * 2, now);
     osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
 
     filter.type = 'lowpass';
@@ -268,7 +309,6 @@
     osc2.stop(now + duration);
   }
 
-  // ゆったりとした和風フレーズをループ再生
   function startBGM() {
     initAudio();
     if (bgmTimer) clearInterval(bgmTimer);
@@ -279,7 +319,6 @@
       const idx = melodyPattern[noteStep % melodyPattern.length];
       if (idx >= 0) {
         playKotoNote(kotoScale[idx], 2.5, 0.055);
-        // 時々低音の伴奏（五度下）を重ねる
         if (noteStep % 4 === 0) {
           playKotoNote(kotoScale[0] * 0.5, 3.5, 0.04);
         }
@@ -288,12 +327,10 @@
     }, 950);
   }
 
-  // 碁石を打つ「パチッ」という効果音
   function playStoneSound(isCapture = false) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
 
-    // 1. 蛤碁石の硬質なクリック音
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
@@ -308,7 +345,6 @@
     osc.start(now);
     osc.stop(now + 0.055);
 
-    // 2. 榧（かや）盤の低い響き
     const bodyOsc = audioCtx.createOscillator();
     const bodyGain = audioCtx.createGain();
     bodyOsc.type = 'triangle';
@@ -340,14 +376,39 @@
     messageTimer = setTimeout(() => { box.textContent = ''; }, 1500);
   }
 
-  document.getElementById('join-btn').addEventListener('click', () => {
+  function enterRoom(preferSpectate) {
     const roomId = document.getElementById('room-input').value.trim();
     if (!roomId) return;
-    startBGM(); // 入室ボタンのユーザー操作をきっかけにBGM開始
-    socket.emit('joinRoom', roomId);
+    startBGM();
+    socket.emit('joinRoom', { roomId, preferSpectate });
     document.getElementById('lobby').style.display = 'none';
     document.getElementById('game-container').style.display = 'flex';
-  });
+  }
+
+  document.getElementById('join-btn').addEventListener('click', () => enterRoom(false));
+  document.getElementById('spectate-btn').addEventListener('click', () => enterRoom(true));
+
+  function refreshSeatControls() {
+    const { blackConnected, whiteConnected, spectatorCount } = latestStatus;
+    document.getElementById('name-1').textContent = `● 黒 ${blackConnected ? (myColor === 1 ? '(あなた)' : '(対局中)') : '(空席)'}`;
+    document.getElementById('name-2').textContent = `○ 白 ${whiteConnected ? (myColor === 2 ? '(あなた)' : '(対局中)') : '(空席)'}`;
+    document.getElementById('spectator-count').textContent = `👁 観戦: ${spectatorCount}人`;
+
+    document.getElementById('panel-1').classList.toggle('me', myColor === 1);
+    document.getElementById('panel-2').classList.toggle('me', myColor === 2);
+    canvas.classList.toggle('spectator-mode', myColor === 0);
+
+    const roleText = myColor === 1 ? 'あなたは【黒】です' : myColor === 2 ? 'あなたは【白】です' : '👁 観戦モード（リアルタイム観戦中）';
+    document.getElementById('role-info').textContent = roleText;
+
+    // 観戦者かつ席が空いている場合は着席ボタンを表示
+    document.getElementById('seat-1-btn').style.display = (myColor === 0 && !blackConnected) ? 'inline-block' : 'none';
+    document.getElementById('seat-2-btn').style.display = (myColor === 0 && !whiteConnected) ? 'inline-block' : 'none';
+
+    // 対局者の場合は「観戦に回る」「盤面リセット」を表示
+    document.getElementById('leave-seat-btn').style.display = (myColor === 1 || myColor === 2) ? 'inline-block' : 'none';
+    document.getElementById('reset-btn').style.display = (myColor === 1 || myColor === 2) ? 'inline-block' : 'none';
+  }
 
   socket.on('assigned', ({ color, room }) => {
     myColor = color;
@@ -355,19 +416,14 @@
     captures = room.captures;
     lastMoves = room.lastMoves;
 
-    const roleText = color === 1 ? 'あなたは【黒】です' : color === 2 ? 'あなたは【白】です' : '観戦モードです';
-    document.getElementById('role-info').textContent = roleText;
-
-    if (color === 1 || color === 2) {
-      document.getElementById(`panel-${color}`).classList.add('me');
-    }
+    refreshSeatControls();
     updateUI(room.players);
     draw();
   });
 
-  socket.on('playerStatus', ({ blackConnected, whiteConnected }) => {
-    document.getElementById('name-1').textContent = `● 黒 ${blackConnected ? (myColor === 1 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
-    document.getElementById('name-2').textContent = `○ 白 ${whiteConnected ? (myColor === 2 ? '(あなた)' : '(対局中)') : '(待機中...)'}`;
+  socket.on('playerStatus', (status) => {
+    latestStatus = status;
+    refreshSeatControls();
   });
 
   socket.on('syncState', ({ players, captures: serverCaps }) => {
@@ -458,10 +514,10 @@
     }
   }
 
-  // 盤面クリック（スマホ・PC共通）
+  // 盤面クリック（観戦者は着手リクエストを送らない）
   canvas.addEventListener('click', (e) => {
-    if (myColor !== 1 && myColor !== 2) return;
     initAudio();
+    if (myColor !== 1 && myColor !== 2) return;
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
@@ -476,9 +532,10 @@
     }
   });
 
-  document.getElementById('reset-btn').addEventListener('click', () => {
-    socket.emit('resetGame');
-  });
+  document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('takeSeat', 1));
+  document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('takeSeat', 2));
+  document.getElementById('leave-seat-btn').addEventListener('click', () => socket.emit('leaveSeat'));
+  document.getElementById('reset-btn').addEventListener('click', () => socket.emit('resetGame'));
 </script>
 </body>
 </html>
