@@ -465,17 +465,93 @@
     return map;
   }
 
-  function scoreBotMove(x, y, evalRes, groupMap, botStyle) {
+  function analyzeBoardSituation() {
+    const visited = Array.from({ length: size }, () => Array(size).fill(false));
+    let minOppLiberties = Infinity;
+    let capturableOppStones = 0;
+    let minBotLiberties = Infinity;
+    let endangeredBotStones = 0;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (board[y][x] !== 0 && !visited[y][x]) {
+          const color = board[y][x];
+          const q = [[x, y]];
+          visited[y][x] = true;
+          const stones = [];
+          const libs = new Set();
+
+          while (q.length > 0) {
+            const [cx, cy] = q.shift();
+            stones.push([cx, cy]);
+            for (const [dx, dy] of ORTHO_DIRS) {
+              const nx = cx + dx, ny = cy + dy;
+              if (!inBounds(nx, ny)) continue;
+              if (board[ny][nx] === 0) libs.add(`${nx},${ny}`);
+              else if (board[ny][nx] === color && !visited[ny][nx]) {
+                visited[ny][nx] = true;
+                q.push([nx, ny]);
+              }
+            }
+          }
+
+          if (color === 1) {
+            if (libs.size < minOppLiberties) minOppLiberties = libs.size;
+            if (libs.size <= 2) capturableOppStones += stones.length;
+          } else if (color === 2) {
+            if (libs.size < minBotLiberties) minBotLiberties = libs.size;
+            if (libs.size <= 2) endangeredBotStones += stones.length;
+          }
+        }
+      }
+    }
+
+    const canRushCapture = (minOppLiberties <= 2 && capturableOppStones >= 1);
+    const inDanger = (minBotLiberties <= 2 && endangeredBotStones >= 1);
+    return {
+      minOppLiberties,
+      capturableOppStones,
+      minBotLiberties,
+      endangeredBotStones,
+      canRushCapture,
+      inDanger
+    };
+  }
+
+  function scoreBotMove(x, y, evalRes, groupMap, botStyle, situation) {
     const botColor = 2;
     const oppColor = 1;
     let score = 0;
     let label = '布石・展開';
 
+    // 1. 取れる石は最優先＆高得点（連打で取り切る動きを促進）
     if (evalRes.capturedCount > 0) {
-      score += 120 * evalRes.capturedCount;
-      label = '石を取る！';
+      score += 180 * evalRes.capturedCount;
+      label = `連打で石をゲット(${evalRes.capturedCount}子)！`;
     }
 
+    // 2. 自軍の守り（ダメが少ない自軍を助ける・逃げる・増やす）
+    let savedBotStones = 0;
+    for (const [dx, dy] of ORTHO_DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (inBounds(nx, ny) && board[ny][nx] === botColor) {
+        const beforeGroup = getGroupAndLiberties(board, nx, ny);
+        if (beforeGroup.liberties === 1 && evalRes.myGroup.liberties >= 2) {
+          score += 130 + beforeGroup.stones.length * 16;
+          savedBotStones += beforeGroup.stones.length;
+          label = '危険！アタリの自軍を緊急守備';
+        } else if (beforeGroup.liberties === 2 && evalRes.myGroup.liberties >= 3) {
+          score += 65 + beforeGroup.stones.length * 10;
+          if (label === '布石・展開') label = 'ダメ2の自軍を守備・補強';
+        }
+      }
+    }
+    if (savedBotStones === 0 && situation.inDanger && evalRes.myGroup.liberties >= 3) {
+      score += 35;
+      if (label === '布石・展開') label = '自軍の安全を確保';
+    }
+
+    // 3. 連結（ツギ・ノビ・ケイマ・コスミ）
     const adjOwnGroups = new Set();
     let adjOwnCount = 0;
     for (const [dx, dy] of ORTHO_DIRS) {
@@ -488,43 +564,28 @@
 
     if (adjOwnGroups.size >= 2) {
       score += 65 + (adjOwnGroups.size - 2) * 25;
-      label = '自軍を連絡（ツギ）';
+      if (label === '布石・展開') label = '自軍を連絡（ツギ）';
     } else if (adjOwnCount === 1) {
       if (evalRes.myGroup.liberties >= 3) {
         score += 24;
         if (label === '布石・展開') label = '自軍をノビて補強';
       } else if (evalRes.myGroup.liberties === 1) {
-        score -= 40;
+        score -= 45;
       }
     }
 
-    let diagOwn = 0;
     for (const [dx, dy] of DIAG_DIRS) {
       const nx = x + dx, ny = y + dy;
-      if (inBounds(nx, ny) && board[ny][nx] === botColor) diagOwn++;
-    }
-    if (diagOwn > 0) {
-      score += diagOwn * 10;
+      if (inBounds(nx, ny) && board[ny][nx] === botColor) score += 10;
     }
     for (const [dx, dy] of KNIGHT_DIRS) {
       const nx = x + dx, ny = y + dy;
-      if (inBounds(nx, ny) && board[ny][nx] === botColor) {
-        score += 6;
-      }
+      if (inBounds(nx, ny) && board[ny][nx] === botColor) score += 6;
     }
 
-    for (const [dx, dy] of ORTHO_DIRS) {
-      const nx = x + dx, ny = y + dy;
-      if (inBounds(nx, ny) && board[ny][nx] === botColor) {
-        const beforeGroup = getGroupAndLiberties(board, nx, ny);
-        if (beforeGroup.liberties === 1 && evalRes.myGroup.liberties >= 2) {
-          score += 80 + beforeGroup.stones.length * 10;
-          label = 'ピンチの連を救出';
-        }
-      }
-    }
-
+    // 4. 相手のダメを減らす・分断する攻め（連打の対象を優先）
     const cutWeight = botStyle === 'aggressive_cut' ? 1.45 : 1.0;
+    const rushWeight = situation.canRushCapture ? 1.5 : 1.0;
     const adjOppGroups = new Set();
     let adjOppCount = 0;
 
@@ -534,17 +595,24 @@
         adjOppCount++;
         adjOppGroups.add(groupMap[ny][nx]);
 
+        const beforeOppGroup = getGroupAndLiberties(board, nx, ny);
         const afterOppGroup = getGroupAndLiberties(evalRes.nextBoard, nx, ny);
+
         if (afterOppGroup.liberties === 1) {
-          score += (55 + afterOppGroup.stones.length * 8) * cutWeight;
-          label = '相手をアタリで圧迫';
+          score += (75 + afterOppGroup.stones.length * 14) * cutWeight * rushWeight;
+          if (evalRes.capturedCount === 0) label = '相手をアタリに追い込み（連打）！';
+        } else if (afterOppGroup.liberties === 2 && beforeOppGroup.liberties > 2) {
+          score += (42 + afterOppGroup.stones.length * 8) * cutWeight * rushWeight;
+          if (label === '布石・展開') label = '相手のダメを2に減らす';
+        } else if (afterOppGroup.liberties < beforeOppGroup.liberties) {
+          score += 22 * cutWeight * rushWeight;
         }
       }
     }
 
     if (adjOppGroups.size >= 2) {
       score += (75 + (adjOppGroups.size - 2) * 30) * cutWeight;
-      label = '相手の連絡を分断（キリ）！';
+      if (label === '布石・展開') label = '相手の連絡を分断（キリ）！';
     } else if (adjOppCount === 1) {
       score += 18 * cutWeight;
       if (label === '布石・展開') label = '相手の進路を妨害';
@@ -556,14 +624,14 @@
     const oppRight = inBounds(x + 1, y) && board[y][x + 1] === oppColor;
     if ((oppUp && oppDown) || (oppLeft && oppRight)) {
       score += 50 * cutWeight;
-      label = '相手の連絡に割り込み！';
+      if (label === '布石・展開') label = '相手の連絡に割り込み！';
     }
 
     const oppDiag1 = inBounds(x - 1, y - 1) && board[y - 1][x - 1] === oppColor && inBounds(x + 1, y + 1) && board[y + 1][x + 1] === oppColor;
     const oppDiag2 = inBounds(x + 1, y - 1) && board[y - 1][x + 1] === oppColor && inBounds(x - 1, y + 1) && board[y + 1][x - 1] === oppColor;
     if (oppDiag1 || oppDiag2) {
       score += 42 * cutWeight;
-      label = '相手の斜め連絡を分断！';
+      if (label === '布石・展開') label = '相手の斜め連絡を分断！';
     }
 
     const distEdgeX = Math.min(x, size - 1 - x);
@@ -574,7 +642,7 @@
       score -= 12;
     }
 
-    score += Math.random() * 6;
+    score += Math.random() * 5;
     return { score, label };
   }
 
@@ -582,15 +650,24 @@
     const botPlayer = players[2];
     const botStyle = document.getElementById('bot-style').value;
 
-    if (botStyle === 'genki_saver') {
-      if (botPlayer.stamina < 3 && !botPlayer.isGenki) {
-        document.getElementById('bot-intent').textContent = 'Bot思考: 元気玉チャージ待機中...';
+    if (botPlayer.stamina < 1) return;
+
+    const situation = analyzeBoardSituation();
+
+    // 危険な時や、ダメが少ない相手を連打で取れる時は即座に動く
+    // それ以外の平常時はスタミナを貯める（目標4以上、または元気玉発動中）
+    const saveThreshold = botStyle === 'genki_saver' ? 5 : 4;
+    if (!situation.inDanger && !situation.canRushCapture && !botPlayer.isGenki) {
+      if (botPlayer.stamina < saveThreshold) {
+        document.getElementById('bot-intent').textContent =
+          `Bot思考: スタミナ貯蓄中 (${botPlayer.stamina}/${saveThreshold})`;
         return;
       }
     }
 
-    if (botPlayer.stamina < 1) return;
-    if (now - lastBotThinkTime < 450) return;
+    // 相手を取れるチャンス・連打時はテンポを上げて連打（160ms）、通常は500ms
+    const thinkInterval = situation.canRushCapture ? 160 : 500;
+    if (now - lastBotThinkTime < thinkInterval) return;
     lastBotThinkTime = now;
 
     const groupMap = getGroupIdMap(board);
@@ -603,7 +680,7 @@
         const evalRes = evaluateMove(2, x, y);
         if (!evalRes.ok) continue;
 
-        const { score, label } = scoreBotMove(x, y, evalRes, groupMap, botStyle);
+        const { score, label } = scoreBotMove(x, y, evalRes, groupMap, botStyle, situation);
         if (score > bestScore) {
           bestScore = score;
           bestMoves = [{ x, y, label }];
