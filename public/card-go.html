@@ -358,6 +358,13 @@
         <option value="pvp">👥 2人対戦（同じ画面で交互に操作）</option>
       </select>
 
+      <label for="board-size">碁路:</label>
+      <select id="board-size">
+        <option value="9">9路</option>
+        <option value="13">13路</option>
+        <option value="19" selected>19路</option>
+      </select>
+
       <label for="byoyomi-sec">秒読み:</label>
       <select id="byoyomi-sec">
         <option value="0">なし（無制限）</option>
@@ -454,10 +461,17 @@
   const socket = io();
   const canvas = document.getElementById('goban');
   const ctx = canvas.getContext('2d');
-  const size = 19;
+  let size = 19;
   const padding = 30;
-  const cellW = (canvas.width - padding * 2) / (size - 1);
-  const cellH = (canvas.height - padding * 2) / (size - 1);
+  let cellW = (canvas.width - padding * 2) / (size - 1);
+  let cellH = (canvas.height - padding * 2) / (size - 1);
+
+  function setBoardSize(newSize) {
+    const valid = [9, 13, 19].includes(Number(newSize)) ? Number(newSize) : 19;
+    size = valid;
+    cellW = (canvas.width - padding * 2) / (size - 1);
+    cellH = (canvas.height - padding * 2) / (size - 1);
+  }
 
   const ORTHO_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const DIAG_DIRS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
@@ -466,7 +480,7 @@
   const SKILL_POOL = ['destroy', 'agehama', 'move', 'shield', 'swap'];
   const SKILL_META = {
     destroy: { name: '💥 石破壊', desc: '相手の石1つ破壊' },
-    agehama: { name: '♻️ アゲハマ打ち', desc: 'アゲハマ1消費で打つ' },
+    agehama: { name: '♻️ アゲハマ打ち', desc: 'アゲハマ1消費で相手石1つ' },
     move:    { name: '🍃 石移動', desc: '自石1つを空点へ移動' },
     shield:  { name: '🛡️ 守護結界', desc: '自石1つを破壊等から守る' },
     swap:    { name: '🔄 位置交換', desc: '自石と相手石を交換' }
@@ -663,6 +677,7 @@
 
   function readCardSettingsFromUI() {
     return {
+      boardSize: parseInt(document.getElementById('board-size').value, 10),
       byoyomiSec: parseInt(document.getElementById('byoyomi-sec').value, 10),
       byoyomiLives: parseInt(document.getElementById('byoyomi-count').value, 10)
     };
@@ -694,6 +709,9 @@
   socket.on('cardState', (state) => {
     if (!isOnlineMode()) return;
 
+    const srvBoardSize = state.settings.boardSize || (state.board ? state.board.length : 19);
+    document.getElementById('board-size').value = String(srvBoardSize);
+    setBoardSize(srvBoardSize);
     document.getElementById('byoyomi-sec').value = String(state.settings.byoyomiSec);
     document.getElementById('byoyomi-count').value = String(state.settings.byoyomiLives);
 
@@ -975,7 +993,7 @@
       if (skillId === 'destroy') {
         statusEl.textContent = '💥【石破壊】破壊したい「相手の石」をクリックしてください（1手消費）';
       } else if (skillId === 'agehama') {
-        statusEl.textContent = '♻️【アゲハマ打ち】アゲハマを打ち込む「空点」をクリックしてください（1手消費）';
+        statusEl.textContent = '♻️【アゲハマ打ち】相手の石を打ち込む「空点」をクリックしてください（1手消費）';
       } else if (skillId === 'move') {
         statusEl.textContent = !skillStepFirstCoord
           ? '🍃【石移動 1/2】移動させたい「自分の石」をクリックしてください'
@@ -1103,13 +1121,35 @@
     } else if (skillId === 'agehama') {
       const { x, y } = target;
       if (captures[playerColor] < 1) { showMessage('アゲハマが足りません'); return false; }
-      const res = evaluateMove(playerColor, x, y);
-      if (!res.ok) { showMessage('そこには打てません'); return false; }
-      captures[playerColor] = captures[playerColor] - 1 + res.capturedCount;
-      board = res.nextBoard;
-      lastMoves[playerColor] = { x, y };
+      if (board[y][x] !== 0) { showMessage('空点を選んでください'); return false; }
+      const nextBoard = board.map(r => [...r]);
+      nextBoard[y][x] = opponent;
+      let capturedOwnCount = 0;
+      for (const [dx, dy] of ORTHO_DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (inBounds(nx, ny) && nextBoard[ny][nx] === playerColor) {
+          const g = getGroupAndLiberties(nextBoard, nx, ny);
+          if (g.liberties === 0) {
+            for (const [sx, sy] of g.stones) {
+              nextBoard[sy][sx] = 0;
+              capturedOwnCount++;
+            }
+          }
+        }
+      }
+      const oppGroup = getGroupAndLiberties(nextBoard, x, y);
+      if (capturedOwnCount === 0 && oppGroup.liberties === 0) {
+        showMessage('呼吸点がないためそこには打てません');
+        return false;
+      }
+      captures[playerColor] -= 1;
+      if (capturedOwnCount > 0) {
+        captures[opponent] += capturedOwnCount;
+      }
+      board = nextBoard;
+      lastMoves[opponent] = { x, y };
       turnMoves.push({ x, y });
-      log = '♻️【アゲハマ打ち】アゲハマを消費して打ち込みました！';
+      log = '♻️【アゲハマ打ち】アゲハマを消費して相手の石を1つ打ちました！';
     } else if (skillId === 'move') {
       const { from, to } = target;
       if (board[from.y][from.x] !== playerColor || board[to.y][to.x] !== 0) return false;
@@ -1477,7 +1517,7 @@
       ctx.stroke();
     }
 
-    const stars = [3, 9, 15];
+    const stars = size === 19 ? [3, 9, 15] : size === 13 ? [3, 6, 9] : size === 9 ? [2, 4, 6] : [];
     ctx.fillStyle = '#000';
     for (const x of stars) {
       for (const y of stars) {
@@ -1604,6 +1644,7 @@
 
     clearTimeout(botActionTimer);
     resetSkillSelection();
+    setBoardSize(parseInt(document.getElementById('board-size').value, 10));
     board = Array.from({ length: size }, () => Array(size).fill(0));
     captures = { 1: 0, 2: 0 };
     recentBoards = [];
@@ -1655,6 +1696,7 @@
     else startNewGame();
   });
 
+  document.getElementById('board-size').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-sec').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-count').addEventListener('change', startNewGame);
 

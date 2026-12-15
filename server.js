@@ -347,12 +347,13 @@ function drawRandomSkills(count = 2) {
 }
 
 function createCardRoom(settings = {}) {
+  const boardSize = [9, 13, 19].includes(Number(settings.boardSize)) ? Number(settings.boardSize) : 19;
   const byoyomiSec = [0, 10, 15, 20, 30, 60].includes(Number(settings.byoyomiSec)) ? Number(settings.byoyomiSec) : 30;
   const byoyomiLives = [1, 2, 3, 5].includes(Number(settings.byoyomiLives)) ? Number(settings.byoyomiLives) : 3;
 
   return {
-    settings: { byoyomiSec, byoyomiLives },
-    board: Array.from({ length: SIZE }, () => Array(SIZE).fill(0)),
+    settings: { boardSize, byoyomiSec, byoyomiLives },
+    board: Array.from({ length: boardSize }, () => Array(boardSize).fill(0)),
     captures: { 1: 0, 2: 0 },
     recentBoards: [],
     lastMoves: { 1: null, 2: null },
@@ -1164,7 +1165,8 @@ io.on('connection', (socket) => {
       socket.emit('cardError', '先に手数カード（1・2・3）を選んでください');
       return;
     }
-    if (x < 0 || x >= SIZE || y < 0 || y >= SIZE || room.board[y][x] !== 0) return;
+    const boardSize = room.settings.boardSize || SIZE;
+    if (x < 0 || x >= boardSize || y < 0 || y >= boardSize || room.board[y][x] !== 0) return;
 
     const nextBoard = room.board.map(r => [...r]);
     nextBoard[y][x] = myColor;
@@ -1173,9 +1175,9 @@ io.on('connection', (socket) => {
 
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
-      if (nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE) continue;
+      if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
       if (nextBoard[ny][nx] === opponent) {
-        const group = getGroupAndLiberties(nextBoard, nx, ny);
+        const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
         if (group.liberties === 0) {
           for (const [sx, sy] of group.stones) {
             nextBoard[sy][sx] = 0;
@@ -1185,7 +1187,7 @@ io.on('connection', (socket) => {
       }
     }
 
-    const myGroup = getGroupAndLiberties(nextBoard, x, y);
+    const myGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y);
     if (myGroup.liberties === 0) {
       socket.emit('cardError', '自殺手のため打てません');
       return;
@@ -1242,12 +1244,13 @@ io.on('connection', (socket) => {
 
     const skillId = room.skillHands[myColor][skillSlot];
     if (!skillId) return;
+    const boardSize = room.settings.boardSize || SIZE;
     const opponent = myColor === 1 ? 2 : 1;
     let skillLog = '';
 
     if (skillId === 'destroy') {
       const { x, y } = target || {};
-      if (x === undefined || y === undefined || x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+      if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
       if (room.board[y][x] !== opponent) {
         socket.emit('cardError', '相手の石を選んでください');
         return;
@@ -1260,7 +1263,7 @@ io.on('connection', (socket) => {
       skillLog = '💥【石破壊】相手の石を1つ破壊しました！';
     } else if (skillId === 'agehama') {
       const { x, y } = target || {};
-      if (x === undefined || y === undefined || x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+      if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
       if (room.captures[myColor] < 1) {
         socket.emit('cardError', 'アゲハマが1個以上必要です');
         return;
@@ -1270,36 +1273,39 @@ io.on('connection', (socket) => {
         return;
       }
       const nextBoard = room.board.map(r => [...r]);
-      nextBoard[y][x] = myColor;
-      let capturedCount = 0;
+      nextBoard[y][x] = opponent;
+      let capturedOwnCount = 0;
       for (const [dx, dy] of DIRS) {
         const nx = x + dx, ny = y + dy;
-        if (nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE) continue;
-        if (nextBoard[ny][nx] === opponent) {
-          const group = getGroupAndLiberties(nextBoard, nx, ny);
+        if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
+        if (nextBoard[ny][nx] === myColor) {
+          const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
           if (group.liberties === 0) {
             for (const [sx, sy] of group.stones) {
               nextBoard[sy][sx] = 0;
-              capturedCount++;
+              capturedOwnCount++;
             }
           }
         }
       }
-      const myGroup = getGroupAndLiberties(nextBoard, x, y);
-      if (myGroup.liberties === 0) {
-        socket.emit('cardError', '自殺手のためそこには打てません');
+      const oppGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y);
+      if (capturedOwnCount === 0 && oppGroup.liberties === 0) {
+        socket.emit('cardError', '呼吸点がないためそこには打てません');
         return;
       }
-      room.captures[myColor] = room.captures[myColor] - 1 + capturedCount;
+      room.captures[myColor] -= 1;
+      if (capturedOwnCount > 0) {
+        room.captures[opponent] = (room.captures[opponent] || 0) + capturedOwnCount;
+      }
       room.board = nextBoard;
-      room.lastMoves[myColor] = { x, y };
+      room.lastMoves[opponent] = { x, y };
       room.turnMoves.push({ x, y });
-      skillLog = '♻️【アゲハマ打ち】アゲハマを1つ消費して盤上に打ち込みました！';
+      skillLog = '♻️【アゲハマ打ち】アゲハマを1つ消費して相手の石を1つ打ちました！';
     } else if (skillId === 'move') {
       const { from, to } = target || {};
       if (!from || !to) return;
-      if (from.x < 0 || from.x >= SIZE || from.y < 0 || from.y >= SIZE) return;
-      if (to.x < 0 || to.x >= SIZE || to.y < 0 || to.y >= SIZE) return;
+      if (from.x < 0 || from.x >= boardSize || from.y < 0 || from.y >= boardSize) return;
+      if (to.x < 0 || to.x >= boardSize || to.y < 0 || to.y >= boardSize) return;
       if (room.board[from.y][from.x] !== myColor) {
         socket.emit('cardError', '移動させる自分の石を選んでください');
         return;
@@ -1315,9 +1321,9 @@ io.on('connection', (socket) => {
       let capturedCount = 0;
       for (const [dx, dy] of DIRS) {
         const nx = to.x + dx, ny = to.y + dy;
-        if (nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE) continue;
+        if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
         if (nextBoard[ny][nx] === opponent) {
-          const group = getGroupAndLiberties(nextBoard, nx, ny);
+          const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
           if (group.liberties === 0) {
             for (const [sx, sy] of group.stones) {
               nextBoard[sy][sx] = 0;
@@ -1326,7 +1332,7 @@ io.on('connection', (socket) => {
           }
         }
       }
-      const myGroup = getGroupAndLiberties(nextBoard, to.x, to.y);
+      const myGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, to.x, to.y);
       if (myGroup.liberties === 0) {
         socket.emit('cardError', '移動先が自殺手になるため移動できません');
         return;
@@ -1338,7 +1344,7 @@ io.on('connection', (socket) => {
       skillLog = '🍃【石移動】自分の石を別の場所へ移動しました！';
     } else if (skillId === 'shield') {
       const { x, y } = target || {};
-      if (x === undefined || y === undefined || x < 0 || x >= SIZE || y < 0 || y >= SIZE) return;
+      if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
       if (room.board[y][x] !== myColor) {
         socket.emit('cardError', '守護する自分の石を選んでください');
         return;
@@ -1351,6 +1357,8 @@ io.on('connection', (socket) => {
     } else if (skillId === 'swap') {
       const { own, opp } = target || {};
       if (!own || !opp) return;
+      if (own.x < 0 || own.x >= boardSize || own.y < 0 || own.y >= boardSize) return;
+      if (opp.x < 0 || opp.x >= boardSize || opp.y < 0 || opp.y >= boardSize) return;
       if (room.board[own.y]?.[own.x] !== myColor || room.board[opp.y]?.[opp.x] !== opponent) {
         socket.emit('cardError', '自分の石と相手の石を1つずつ選んでください');
         return;
@@ -1364,8 +1372,8 @@ io.on('connection', (socket) => {
       nextBoard[opp.y][opp.x] = myColor;
 
       // 入れ替え後の呼吸点チェック（自殺になる場合は不可）
-      if (getGroupAndLiberties(nextBoard, opp.x, opp.y).liberties === 0 ||
-          getGroupAndLiberties(nextBoard, own.x, own.y).liberties === 0) {
+      if (getGroupAndLibertiesGeneric(nextBoard, boardSize, opp.x, opp.y).liberties === 0 ||
+          getGroupAndLibertiesGeneric(nextBoard, boardSize, own.x, own.y).liberties === 0) {
         socket.emit('cardError', '入れ替えると呼吸点が0になる石があるため使用できません');
         return;
       }
