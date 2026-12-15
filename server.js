@@ -350,9 +350,10 @@ function createCardRoom(settings = {}) {
   const boardSize = [9, 13, 19].includes(Number(settings.boardSize)) ? Number(settings.boardSize) : 19;
   const byoyomiSec = [0, 10, 15, 20, 30, 60].includes(Number(settings.byoyomiSec)) ? Number(settings.byoyomiSec) : 30;
   const byoyomiLives = [1, 2, 3, 5].includes(Number(settings.byoyomiLives)) ? Number(settings.byoyomiLives) : 3;
+  const noSkillCards = Boolean(settings.noSkillCards);
 
   return {
-    settings: { boardSize, byoyomiSec, byoyomiLives },
+    settings: { boardSize, byoyomiSec, byoyomiLives, noSkillCards },
     board: Array.from({ length: boardSize }, () => Array(boardSize).fill(0)),
     captures: { 1: 0, 2: 0 },
     recentBoards: [],
@@ -1237,6 +1238,10 @@ io.on('connection', (socket) => {
       socket.emit('cardError', '先に手数カード（1・2・3）を選んで残り手数を確保してください');
       return;
     }
+    if (room.settings?.noSkillCards) {
+      socket.emit('cardError', 'スキルカードなし設定のため使用できません');
+      return;
+    }
     if (room.skillUsedThisTurn) {
       socket.emit('cardError', 'スキルカードは1ターンに1回まで使用できます');
       return;
@@ -1430,7 +1435,16 @@ io.on('connection', (socket) => {
     const oldSpectators = new Set(room.spectators);
     const oldUsers = { ...room.users };
 
-    cardRooms[roomId] = createCardRoom(newSettings || room.settings);
+    const mergedSettings = newSettings
+      ? {
+          ...room.settings,
+          ...newSettings,
+          // 一度「カードをお互い使わない」を有効にした対局では最後まで外せない
+          noSkillCards: Boolean(room.settings?.noSkillCards) || Boolean(newSettings.noSkillCards)
+        }
+      : room.settings;
+
+    cardRooms[roomId] = createCardRoom(mergedSettings);
     cardRooms[roomId].seats = oldSeats;
     cardRooms[roomId].spectators = oldSpectators;
     cardRooms[roomId].users = oldUsers;

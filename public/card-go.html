@@ -382,6 +382,11 @@
         <option value="3" selected>3回</option>
         <option value="5">5回</option>
       </select>
+
+      <label id="no-skill-label" style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; background:#18181b; padding:5px 8px; border-radius:5px; border:1px solid #52525b;">
+        <input type="checkbox" id="no-skill-checkbox">
+        <span>お互いスキルカードを使わない（最後まで解除不可）</span>
+      </label>
     </div>
     <button id="restart-btn" style="background:#16a34a; border-color:#22c55e;">新規対局開始</button>
   </div>
@@ -516,6 +521,7 @@
   let consecutivePasses = 0;
   let gameOver = false;
 
+  let noSkillCardsSetting = false;
   let byoyomiSecondsSetting = 30;
   let byoyomiLivesSetting = 3;
   let playerTimers = {
@@ -679,8 +685,24 @@
     return {
       boardSize: parseInt(document.getElementById('board-size').value, 10),
       byoyomiSec: parseInt(document.getElementById('byoyomi-sec').value, 10),
-      byoyomiLives: parseInt(document.getElementById('byoyomi-count').value, 10)
+      byoyomiLives: parseInt(document.getElementById('byoyomi-count').value, 10),
+      noSkillCards: Boolean(noSkillCardsSetting || document.getElementById('no-skill-checkbox').checked)
     };
+  }
+
+  function syncNoSkillCheckboxUI() {
+    const cb = document.getElementById('no-skill-checkbox');
+    const lbl = document.getElementById('no-skill-label');
+    if (noSkillCardsSetting) {
+      cb.checked = true;
+      cb.disabled = true;
+      lbl.style.opacity = '0.85';
+      lbl.title = '対局中・新規対局でも最後まで外せません';
+    } else {
+      cb.disabled = false;
+      lbl.style.opacity = '1';
+      lbl.title = 'チェックを入れると対局終了まで外せなくなります';
+    }
   }
 
   function connectCardOnlineRoom() {
@@ -712,6 +734,8 @@
     const srvBoardSize = state.settings.boardSize || (state.board ? state.board.length : 19);
     document.getElementById('board-size').value = String(srvBoardSize);
     setBoardSize(srvBoardSize);
+    noSkillCardsSetting = Boolean(noSkillCardsSetting || state.settings?.noSkillCards);
+    syncNoSkillCheckboxUI();
     document.getElementById('byoyomi-sec').value = String(state.settings.byoyomiSec);
     document.getElementById('byoyomi-count').value = String(state.settings.byoyomiLives);
 
@@ -917,8 +941,8 @@
         const isSkillActive = isCurrentPlayer && (activeSkillSlot === sIdx);
         if (isSkillActive) btn.classList.add('active-skill');
 
-        // 手数カード選択済み＆残り手数1以上＆今ターン未使用ならクリック可能
-        const canUseSkill = canAct && isCurrentPlayer && selectedCardIndex !== null && remainingMoves > 0 && !skillUsedThisTurn;
+        // 手数カード選択済み＆残り手数1以上＆今ターン未使用＆スキル禁止OFFならクリック可能
+        const canUseSkill = !noSkillCardsSetting && canAct && isCurrentPlayer && selectedCardIndex !== null && remainingMoves > 0 && !skillUsedThisTurn;
         btn.disabled = !canUseSkill;
 
         btn.innerHTML = `
@@ -941,6 +965,10 @@
   }
 
   function toggleSkillSlot(slotIdx) {
+    if (noSkillCardsSetting) {
+      showMessage('お互いスキルカードを使わない設定です');
+      return;
+    }
     if (!canControlCurrentTurn() || selectedCardIndex === null || remainingMoves <= 0 || skillUsedThisTurn) return;
 
     if (activeSkillSlot === slotIdx) {
@@ -1403,7 +1431,7 @@
         if (gameOver || !isBotTurn() || remainingMoves <= 0) return;
 
         // たまに破壊スキルを使う
-        if (!skillUsedThisTurn && Math.random() < 0.35) {
+        if (!noSkillCardsSetting && !skillUsedThisTurn && Math.random() < 0.35) {
           const destroyIdx = skillHands[2].indexOf('destroy');
           if (destroyIdx !== -1) {
             const oppStones = [];
@@ -1666,6 +1694,8 @@
     gameOver = false;
     lastBeepSec = -1;
 
+    noSkillCardsSetting = Boolean(noSkillCardsSetting || document.getElementById('no-skill-checkbox').checked);
+    syncNoSkillCheckboxUI();
     byoyomiSecondsSetting = parseInt(document.getElementById('byoyomi-sec').value, 10);
     byoyomiLivesSetting = parseInt(document.getElementById('byoyomi-count').value, 10);
 
@@ -1696,6 +1726,21 @@
     else startNewGame();
   });
 
+  document.getElementById('no-skill-checkbox').addEventListener('change', (e) => {
+    if (e.target.checked) {
+      noSkillCardsSetting = true;
+      syncNoSkillCheckboxUI();
+      if (isOnlineMode()) {
+        socket.emit('cardNewGame', readCardSettingsFromUI());
+      } else {
+        startNewGame();
+      }
+    } else if (noSkillCardsSetting) {
+      // 最後まで外せないロック
+      e.target.checked = true;
+      showMessage('「お互いスキルカードを使わない」は最後まで外せません');
+    }
+  });
   document.getElementById('board-size').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-sec').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-count').addEventListener('change', startNewGame);
