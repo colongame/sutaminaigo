@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>普通の囲碁（オンライン対戦・終局整地・一色碁対応）</title>
+  <title>普通の囲碁（オンライン対局・一色碁・終局整地対応）</title>
   <style>
     body {
       display: flex;
@@ -24,14 +24,14 @@
       gap: 8px;
       align-items: center;
       justify-content: space-between;
-      width: 630px;
+      width: 600px;
       max-width: 96vw;
       margin-bottom: 10px;
     }
     .nav-title {
       font-weight: bold;
       font-size: 16px;
-      color: #6ee7b7;
+      color: #fde047;
     }
     .controls-right {
       display: flex;
@@ -61,15 +61,23 @@
       background: #0284c7;
       border-color: #0369a1;
     }
+    a.nav-btn.card {
+      background: #d97706;
+      border-color: #f59e0b;
+    }
     button.bgm-on {
       background: #d97706;
       border-color: #f59e0b;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
     .settings-panel {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      width: 630px;
+      width: 600px;
       max-width: 96vw;
       background: #27272a;
       padding: 10px 14px;
@@ -92,6 +100,22 @@
       gap: 6px;
       flex-wrap: wrap;
     }
+    .one-color-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      background: #18181b;
+      border: 1px solid #52525b;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .one-color-label.locked {
+      border-color: #ef4444;
+      color: #fca5a5;
+      cursor: not-allowed;
+    }
     .online-box {
       display: none;
       background: #1e293b;
@@ -106,35 +130,17 @@
     .online-box.visible {
       display: flex;
     }
-    .check-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: #1f2937;
-      border: 1px solid #4b5563;
-      padding: 5px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      color: #fde047;
-      font-weight: bold;
-    }
-    .check-label input[type="checkbox"] {
-      width: 16px;
-      height: 16px;
-      accent-color: #10b981;
-      cursor: pointer;
-    }
     .dashboard {
       display: flex;
-      gap: 12px;
-      width: 630px;
+      gap: 10px;
+      width: 600px;
       max-width: 96vw;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
     }
     .player-panel {
       flex: 1;
       background: #27272a;
-      padding: 8px 12px;
+      padding: 10px 12px;
       border-radius: 8px;
       border: 2px solid #3f3f46;
       transition: all 0.2s;
@@ -143,9 +149,9 @@
       border-color: #38bdf8;
     }
     .player-panel.active-turn {
-      border-color: #34d399;
-      box-shadow: 0 0 12px rgba(52, 211, 153, 0.35);
-      background: #1e2e28;
+      border-color: #fbbf24;
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.35);
+      background: #2c2618;
     }
     .player-header {
       display: flex;
@@ -153,13 +159,13 @@
       align-items: center;
       font-weight: bold;
       font-size: 13px;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
     }
     .turn-badge {
       font-size: 11px;
       padding: 2px 7px;
       border-radius: 10px;
-      background: #34d399;
+      background: #fbbf24;
       color: #111;
       display: none;
     }
@@ -169,44 +175,32 @@
     .stats-row {
       display: flex;
       justify-content: space-between;
-      font-size: 12px;
+      align-items: center;
+      font-size: 13px;
       color: #d4d4d8;
     }
-    .byoyomi-box {
+    .timer-display {
+      font-size: 15px;
       font-weight: bold;
-      color: #60a5fa;
+      color: #38bdf8;
     }
-    .byoyomi-box.urgent {
-      color: #f87171;
-      animation: blink 0.6s infinite;
-    }
-    @keyframes blink {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
+    .timer-display.urgent {
+      color: #ef4444;
     }
     .action-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      width: 630px;
+      width: 600px;
       max-width: 96vw;
       margin-bottom: 8px;
-      background: #27272a;
-      padding: 8px 12px;
-      border-radius: 8px;
-      box-sizing: border-box;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     #turn-status {
       font-size: 13px;
       font-weight: bold;
-      color: #6ee7b7;
-    }
-    #message-box {
-      font-size: 12px;
-      font-weight: bold;
-      color: #fca5a5;
+      color: #fde047;
     }
     .action-buttons {
       display: flex;
@@ -214,11 +208,17 @@
       flex-wrap: wrap;
     }
     button.pass-btn { background: #4b5563; }
-    button.undo-btn { background: #64748b; }
+    button.undo-btn { background: #0d9488; border-color: #14b8a6; }
     button.score-btn { background: #059669; border-color: #10b981; }
     button.resign-btn { background: #b91c1c; border-color: #dc2626; }
     button.seat-btn { background: #0284c7; border-color: #0369a1; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #message-box {
+      height: 20px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #fca5a5;
+      margin-bottom: 4px;
+    }
     canvas {
       max-width: 96vw;
       height: auto;
@@ -228,32 +228,35 @@
     }
     .scoring-banner {
       display: none;
-      width: 630px;
+      width: 600px;
       max-width: 96vw;
       background: #1e293b;
       border: 2px solid #38bdf8;
       border-radius: 8px;
-      padding: 10px 14px;
-      margin-bottom: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
       box-sizing: border-box;
-      font-size: 12px;
+      font-size: 13px;
     }
-    .scoring-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 6px;
+    .scoring-banner h3 {
+      margin: 0 0 6px 0;
+      color: #38bdf8;
+      font-size: 15px;
     }
     .scoring-grid {
       display: flex;
-      gap: 16px;
+      gap: 12px;
       justify-content: space-between;
       background: #0f172a;
       padding: 8px 12px;
       border-radius: 6px;
-      margin-bottom: 8px;
+      margin: 8px 0;
+    }
+    .scoring-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      margin-top: 8px;
     }
     .overlay-banner {
       position: fixed;
@@ -266,7 +269,7 @@
     }
     .overlay-card {
       background: #27272a;
-      border: 2px solid #34d399;
+      border: 2px solid #fbbf24;
       border-radius: 12px;
       padding: 24px 32px;
       text-align: center;
@@ -274,11 +277,11 @@
     }
     .overlay-card h2 {
       margin: 0 0 10px 0;
-      color: #34d399;
+      color: #fbbf24;
       font-size: 22px;
     }
     .overlay-card p {
-      margin: 0 0 14px 0;
+      margin: 0 0 16px 0;
       font-size: 14px;
       color: #e4e4e7;
       line-height: 1.6;
@@ -289,10 +292,11 @@
 <body>
 
 <div class="top-bar">
-  <span class="nav-title">🏁 普通の囲碁（オンライン対戦・終局処理・一色碁）</span>
+  <span class="nav-title">⚫ 普通の囲碁（オンライン対局・一色碁・終局整地対応）</span>
   <div class="controls-right">
     <button id="bgm-btn" class="bgm-on">♪ BGM: ON</button>
-    <a href="/" class="nav-btn">← リアルタイム囲碁へ</a>
+    <a href="/card-go.html" class="nav-btn card">🃏 カード囲碁へ</a>
+    <a href="/" class="nav-btn">リアルタイム囲碁へ</a>
   </div>
 </div>
 
@@ -301,7 +305,7 @@
     <div class="settings-group">
       <label for="opponent-mode">対戦:</label>
       <select id="opponent-mode">
-        <option value="online">🌐 オンライン対戦（合言葉ルーム）</option>
+        <option value="online" selected>🌐 オンライン対戦（合言葉ルーム）</option>
         <option value="bot">🤖 1人用（Bot戦）</option>
         <option value="pvp">👥 2人対戦（同じ画面で交互）</option>
       </select>
@@ -323,7 +327,13 @@
         <option value="6">6子局</option>
         <option value="9">9子局</option>
       </select>
+    </div>
 
+    <button id="restart-btn" style="background:#16a34a; border-color:#22c55e;">新規対局 / リセット</button>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-group">
       <label for="komi-select">コミ:</label>
       <select id="komi-select">
         <option value="0">0目</option>
@@ -331,14 +341,33 @@
         <option value="6.5" selected>6目半</option>
         <option value="7.5">7目半</option>
       </select>
+
+      <label for="rule-set">ルール:</label>
+      <select id="rule-set">
+        <option value="japanese" selected>日本ルール（地＋アゲハマ）</option>
+        <option value="chinese">中国ルール（地＋盤上石）</option>
+      </select>
+
+      <label for="byoyomi-select">秒読み:</label>
+      <select id="byoyomi-select">
+        <option value="0" selected>なし</option>
+        <option value="10">10秒</option>
+        <option value="20">20秒</option>
+        <option value="30">30秒</option>
+        <option value="60">60秒</option>
+      </select>
+
+      <label class="one-color-label" id="one-color-wrapper" title="すべての石が黒石で表示されます（対局終了まで解除不可）">
+        <input type="checkbox" id="one-color-checkbox">
+        <span>⚫ 一色碁モード</span>
+      </label>
     </div>
   </div>
 
-  <!-- オンラインルーム接続バー -->
   <div class="online-box visible" id="online-box">
     <div class="settings-group">
-      <input type="text" id="online-name" placeholder="表示名" maxlength="16" style="width:95px;">
-      <input type="text" id="online-room" placeholder="合言葉" value="std1" maxlength="20" style="width:95px;">
+      <input type="text" id="online-name" placeholder="表示名" maxlength="16" style="width:100px;">
+      <input type="text" id="online-room" placeholder="合言葉" value="std1" maxlength="20" style="width:100px;">
       <button id="online-join-btn" style="background:#0284c7; border-color:#38bdf8;">入室 / 接続</button>
     </div>
     <div class="settings-group">
@@ -349,84 +378,55 @@
       <button id="spectate-btn" style="display:none;">👁 観戦へ</button>
     </div>
   </div>
-
-  <div class="settings-row">
-    <div class="settings-group">
-      <label for="rule-set">ルール:</label>
-      <select id="rule-set">
-        <option value="japanese" selected>日本ルール（地＋アゲハマ）</option>
-        <option value="chinese">中国ルール（地＋盤上石数）</option>
-      </select>
-
-      <label for="byoyomi-sec">秒読み:</label>
-      <select id="byoyomi-sec">
-        <option value="0" selected>なし</option>
-        <option value="10">10秒</option>
-        <option value="20">20秒</option>
-        <option value="30">30秒</option>
-        <option value="60">60秒</option>
-      </select>
-
-      <label class="check-label" title="ONにすると、自分のターン中は盤上の石がすべて同じ色になり、相手のターンの間だけ白黒の色が見えます">
-        <input type="checkbox" id="one-color-mode">
-        <span>☑ 一色碁（自分のターンは一色・相手ターンだけ色が見える）</span>
-      </label>
-    </div>
-
-    <button id="restart-btn" style="background:#16a34a; border-color:#22c55e;">対局開始 / リセット</button>
-  </div>
-</div>
-
-<div class="dashboard">
-  <div class="player-panel active-turn" id="panel-1">
-    <div class="player-header">
-      <span id="label-1">● 黒番</span>
-      <span class="turn-badge">手番中</span>
-    </div>
-    <div class="stats-row">
-      <span>アゲハマ: <strong id="cap-1">0</strong></span>
-      <span class="byoyomi-box" id="timer-1">⏱ 無制限</span>
-    </div>
-  </div>
-
-  <div class="player-panel" id="panel-2">
-    <div class="player-header">
-      <span id="label-2">○ 白番</span>
-      <span class="turn-badge">手番中</span>
-    </div>
-    <div class="stats-row">
-      <span>アゲハマ: <strong id="cap-2">0</strong></span>
-      <span class="byoyomi-box" id="timer-2">⏱ 無制限</span>
-    </div>
-  </div>
 </div>
 
 <div class="scoring-banner" id="scoring-banner">
-  <div class="scoring-header">
-    <strong style="color:#38bdf8; font-size:13px;">⚖️ 終局・死石指定（整地モード）</strong>
-    <span style="color:#cbd5e1;">盤上の死んでいる石をクリックして死石/生石を切り替えられます</span>
-  </div>
+  <h3>⚖️ 終局・死石指定（整地モード）</h3>
+  <div>盤上の死んでいる石（死石）をクリックして指定してください。地の境界が自動計算されます。</div>
   <div class="scoring-grid" id="scoring-detail"></div>
-  <div style="display:flex; gap:8px; justify-content:flex-end;">
+  <div class="scoring-actions">
     <button id="resume-play-btn" style="background:#475569;">対局に戻る</button>
     <button id="confirm-result-btn" style="background:#059669; border-color:#10b981;">この内容で終局確定</button>
   </div>
 </div>
 
-<div class="action-bar">
-  <div>
-    <div id="turn-status">黒のターン：盤面をクリックして着手してください</div>
-    <div id="message-box"></div>
+<div class="dashboard">
+  <div class="player-panel active-turn" id="panel-black">
+    <div class="player-header">
+      <span id="black-label">● 黒番</span>
+      <span class="turn-badge">手番</span>
+    </div>
+    <div class="stats-row">
+      <span>アゲハマ: <strong id="black-cap">0</strong></span>
+      <span class="timer-display" id="black-timer">--</span>
+    </div>
   </div>
+
+  <div class="player-panel" id="panel-white">
+    <div class="player-header">
+      <span id="white-label">○ 白番</span>
+      <span class="turn-badge">手番</span>
+    </div>
+    <div class="stats-row">
+      <span>アゲハマ: <strong id="white-cap">0</strong></span>
+      <span class="timer-display" id="white-timer">--</span>
+    </div>
+  </div>
+</div>
+
+<div class="action-bar">
+  <div id="turn-status">黒の番です</div>
   <div class="action-buttons">
     <button class="undo-btn" id="undo-btn">待った</button>
     <button class="pass-btn" id="pass-btn">パス</button>
-    <button class="score-btn" id="start-scoring-btn">終局（整地）</button>
+    <button class="score-btn" id="start-scoring-btn">終局整地</button>
     <button class="resign-btn" id="resign-btn">投了</button>
   </div>
 </div>
 
-<canvas id="goban" width="600" height="630"></canvas>
+<div id="message-box"></div>
+
+<canvas id="goban" width="540" height="565"></canvas>
 
 <div class="overlay-banner" id="gameover-overlay">
   <div class="overlay-card">
@@ -446,43 +446,36 @@
   const ctx = canvas.getContext('2d');
 
   let size = 19;
-  const padding = 32;
+  const padding = 24;
   let cellW = (canvas.width - padding * 2) / (size - 1);
   let cellH = (canvas.height - padding * 2) / (size - 1);
 
   const ORTHO_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  const DIAG_DIRS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
-
   const savedName = localStorage.getItem('igoPlayerName') || '';
   document.getElementById('online-name').value = savedName;
 
-  // オンライン状態
-  let onlineConnected = false;
-  let myOnlineRole = 0; // 1: 黒, 2: 白, 0: 観戦
-  let onlinePlayers = { 1: null, 2: null };
-  let onlineCanUndo = false;
+  let myOnlineRole = 0;
+  let onlineState = null;
   let lastResultShownKey = '';
 
-  // 共通盤面状態
   let board = [];
   let captures = { 1: 0, 2: 0 };
   let recentBoards = [];
   let moveHistory = [];
   let lastMove = null;
-  let currentTurn = 1; // 1: 黒, 2: 白
+  let currentTurn = 1;
   let consecutivePasses = 0;
-  let phase = 'playing'; // 'playing' | 'scoring' | 'finished'
-
+  let phase = 'playing';
   let deadStones = new Set();
   let territoryMap = [];
+  let oneColorMode = false;
 
-  let byoyomiSecondsSetting = 0;
+  let byoyomiSec = 0;
   let playerTimers = { 1: 0, 2: 0 };
-  let lastTimerTick = performance.now();
-  let botActionTimer = null;
+  let timerInterval = null;
+  let botTimer = null;
   let messageTimer = null;
 
-  // 琴風BGM＆石音
   let audioCtx = null;
   let bgmEnabled = true;
   let bgmStarted = false;
@@ -490,12 +483,8 @@
   let noteStep = 0;
 
   function initAudio() {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
     if (!bgmStarted) {
       bgmStarted = true;
       const melodyPattern = [0, 3, 2, 1, 3, 5, 4, 3, 2, 1, 0, -1, 3, 4, 5, 3];
@@ -503,15 +492,15 @@
         if (!bgmEnabled || !audioCtx || audioCtx.state !== 'running') return;
         const idx = melodyPattern[noteStep % melodyPattern.length];
         if (idx >= 0) {
-          playKotoNote(kotoScale[idx], 2.5, 0.045);
-          if (noteStep % 4 === 0) playKotoNote(kotoScale[0] * 0.5, 3.5, 0.03);
+          playKotoNote(kotoScale[idx], 2.5, 0.05);
+          if (noteStep % 4 === 0) playKotoNote(kotoScale[0] * 0.5, 3.5, 0.035);
         }
         noteStep++;
       }, 950);
     }
   }
 
-  function playKotoNote(freq, duration = 2.2, volume = 0.045) {
+  function playKotoNote(freq, duration = 2.2, volume = 0.05) {
     const now = audioCtx.currentTime;
     const osc1 = audioCtx.createOscillator();
     const osc2 = audioCtx.createOscillator();
@@ -522,8 +511,6 @@
     osc2.type = 'sine';
     osc1.frequency.setValueAtTime(freq, now);
     osc2.frequency.setValueAtTime(freq * 2, now);
-    osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
-
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(1800, now);
     filter.frequency.exponentialRampToValueAtTime(300, now + duration);
@@ -536,7 +523,6 @@
     osc2.connect(filter);
     filter.connect(gain);
     gain.connect(audioCtx.destination);
-
     osc1.start(now);
     osc2.start(now);
     osc1.stop(now + duration);
@@ -559,19 +545,19 @@
     osc.stop(now + 0.055);
   }
 
-  function playBeepSound(freq = 880, dur = 0.08) {
+  function playWarningBeep() {
     if (!bgmEnabled || !audioCtx || audioCtx.state !== 'running') return;
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.11, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start(now);
-    osc.stop(now + dur + 0.01);
+    osc.stop(now + 0.09);
   }
 
   document.getElementById('bgm-btn').addEventListener('click', (e) => {
@@ -600,17 +586,25 @@
     return getOpponentMode() === 'bot';
   }
 
-  function isBotTurn() {
-    return isBotMode() && currentTurn === 2;
+  function updateOneColorControlUI() {
+    const cb = document.getElementById('one-color-checkbox');
+    const wrapper = document.getElementById('one-color-wrapper');
+    cb.checked = oneColorMode;
+
+    const isLocked = oneColorMode && phase !== 'finished';
+    const isSpectatorOnline = isOnlineMode() && myOnlineRole === 0;
+    cb.disabled = isLocked || isSpectatorOnline;
+    wrapper.classList.toggle('locked', isLocked);
   }
 
-  function readCurrentSettingsFromUI() {
+  function readCurrentSettings() {
     return {
       size: parseInt(document.getElementById('board-size').value, 10),
       handicap: parseInt(document.getElementById('handicap-select').value, 10),
       komi: parseFloat(document.getElementById('komi-select').value),
       ruleSet: document.getElementById('rule-set').value,
-      byoyomiSec: parseInt(document.getElementById('byoyomi-sec').value, 10)
+      byoyomiSec: parseInt(document.getElementById('byoyomi-select').value, 10),
+      oneColor: document.getElementById('one-color-checkbox').checked
     };
   }
 
@@ -623,22 +617,43 @@
       roomId,
       playerName: rawName,
       preferredRole: 'auto',
-      settings: readCurrentSettingsFromUI()
+      settings: readCurrentSettings()
     });
   }
 
-  // ===== Socket.IO イベント受信（オンラインモード） =====
   socket.on('stdAssigned', ({ role }) => {
-    onlineConnected = true;
     myOnlineRole = role;
-    updateUI();
-    draw();
+    if (onlineState) applyOnlineState(onlineState);
   });
 
   socket.on('stdState', (state) => {
     if (!isOnlineMode()) return;
+    onlineState = state;
+    applyOnlineState(state);
+  });
 
-    // 路盤サイズ同期
+  socket.on('stdTimerSync', ({ playerTimers: timers, currentTurn: turn }) => {
+    if (!isOnlineMode()) return;
+    playerTimers = timers;
+    currentTurn = turn;
+    updateTimersUI();
+  });
+
+  socket.on('stdSound', ({ type, isCapture }) => {
+    if (!isOnlineMode()) return;
+    if (type === 'stone') playStoneSound(isCapture);
+    if (type === 'beep') playWarningBeep();
+  });
+
+  socket.on('stdToast', (msg) => {
+    if (isOnlineMode()) showMessage(msg);
+  });
+
+  socket.on('stdError', (msg) => {
+    if (isOnlineMode()) showMessage(`⚠️ ${msg}`);
+  });
+
+  function applyOnlineState(state) {
     if (size !== state.settings.size) {
       size = state.settings.size;
       cellW = (canvas.width - padding * 2) / (size - 1);
@@ -649,8 +664,9 @@
     document.getElementById('handicap-select').value = String(state.settings.handicap);
     document.getElementById('komi-select').value = String(state.settings.komi);
     document.getElementById('rule-set').value = state.settings.ruleSet;
-    document.getElementById('byoyomi-sec').value = String(state.settings.byoyomiSec);
+    document.getElementById('byoyomi-select').value = String(state.settings.byoyomiSec);
 
+    oneColorMode = Boolean(state.settings.oneColor);
     board = state.board;
     captures = state.captures;
     lastMove = state.lastMove;
@@ -659,25 +675,58 @@
     phase = state.phase;
     deadStones = new Set(state.deadStones || []);
     territoryMap = state.territoryMap || [];
-    byoyomiSecondsSetting = state.settings.byoyomiSec;
+    byoyomiSec = state.settings.byoyomiSec;
     playerTimers = state.playerTimers;
-    onlineCanUndo = state.canUndo;
-    onlinePlayers = state.players;
+
+    updateOneColorControlUI();
+
+    const p1Name = state.players[1] ? state.players[1].name : '空き席（参加者待ち）';
+    const p2Name = state.players[2] ? state.players[2].name : '空き席（参加者待ち）';
+    document.getElementById('black-label').textContent = `● 黒: ${p1Name}${myOnlineRole === 1 ? ' (自分)' : ''}`;
+    document.getElementById('white-label').textContent = `○ 白: ${p2Name}${myOnlineRole === 2 ? ' (自分)' : ''}`;
+    document.getElementById('panel-black').classList.toggle('me', myOnlineRole === 1);
+    document.getElementById('panel-white').classList.toggle('me', myOnlineRole === 2);
 
     document.getElementById('online-spec-badge').textContent = `👁 観戦: ${state.spectatorCount}人`;
-
-    const roleText = myOnlineRole === 1 ? '● 黒番で対局中' : myOnlineRole === 2 ? '○ 白番で対局中' : '👁 観戦中';
+    const roleText = myOnlineRole === 1 ? '● 黒番で対局中' : myOnlineRole === 2 ? '○ 白番で対局中' : '👁 観戦モード中';
     document.getElementById('online-role-badge').textContent = roleText;
 
     document.getElementById('seat-1-btn').style.display = (myOnlineRole !== 1 && !state.players[1]) ? 'inline-block' : 'none';
     document.getElementById('seat-2-btn').style.display = (myOnlineRole !== 2 && !state.players[2]) ? 'inline-block' : 'none';
     document.getElementById('spectate-btn').style.display = (myOnlineRole === 1 || myOnlineRole === 2) ? 'inline-block' : 'none';
 
+    const isPlayer = (myOnlineRole === 1 || myOnlineRole === 2);
+    const isMyTurn = isPlayer && (currentTurn === myOnlineRole) && phase === 'playing';
+    document.getElementById('undo-btn').disabled = !(isPlayer && state.canUndo);
+    document.getElementById('pass-btn').disabled = !isMyTurn;
+    document.getElementById('start-scoring-btn').disabled = !(isPlayer && phase === 'playing');
+    document.getElementById('resign-btn').disabled = !(isPlayer && phase === 'playing');
+
+    const statusEl = document.getElementById('turn-status');
+    const oneColorTag = oneColorMode ? '【一色碁】' : '';
+    if (phase === 'playing') {
+      if (myOnlineRole === 0) {
+        statusEl.textContent = `${oneColorTag}観戦中：現在 ${currentTurn === 1 ? '黒' : '白'} の番です`;
+      } else if (isMyTurn) {
+        statusEl.textContent = `${oneColorTag}あなたの番です（${myOnlineRole === 1 ? '黒' : '白'}）`;
+      } else {
+        statusEl.textContent = `${oneColorTag}相手の番です（${currentTurn === 1 ? '黒' : '白'}が思考中...）`;
+      }
+    } else if (phase === 'scoring') {
+      statusEl.textContent = `${oneColorTag}終局整地モード：死石を指定して「終局確定」を押してください`;
+    } else {
+      statusEl.textContent = `${oneColorTag}対局終了`;
+    }
+
+    document.getElementById('black-cap').textContent = captures[1];
+    document.getElementById('white-cap').textContent = captures[2];
+    document.getElementById('panel-black').classList.toggle('active-turn', currentTurn === 1 && phase === 'playing');
+    document.getElementById('panel-white').classList.toggle('active-turn', currentTurn === 2 && phase === 'playing');
+    updateTimersUI();
+
     if (phase === 'scoring') {
       document.getElementById('scoring-banner').style.display = 'block';
-      if (state.scoringSummary) {
-        renderScoringSummaryHTML(state.scoringSummary);
-      }
+      if (state.scoringSummary) renderScoringSummaryHTML(state.scoringSummary);
     } else {
       document.getElementById('scoring-banner').style.display = 'none';
     }
@@ -695,33 +744,16 @@
       document.getElementById('gameover-overlay').style.display = 'none';
     }
 
-    updateUI();
     draw();
-  });
+  }
 
-  socket.on('stdTimerSync', ({ playerTimers: srvTimers, currentTurn: srvTurn }) => {
-    if (!isOnlineMode()) return;
-    playerTimers = srvTimers;
-    currentTurn = srvTurn;
-  });
-
-  socket.on('stdSound', ({ type, isCapture }) => {
-    if (!isOnlineMode()) return;
-    if (type === 'stone') playStoneSound(isCapture);
-    if (type === 'beep') playBeepSound(740, 0.05);
-  });
-
-  socket.on('stdToast', (msg) => {
-    if (isOnlineMode()) showMessage(msg);
-  });
-
-  socket.on('stdError', (msg) => {
-    if (isOnlineMode()) showMessage(msg);
-  });
-
-  // ===== ローカル用ルール計算ロジック =====
-  function inBounds(x, y) {
-    return x >= 0 && x < size && y >= 0 && y < size;
+  function renderScoringSummaryHTML(res) {
+    const detailHtml = res.ruleSet === 'japanese'
+      ? `<div><strong>● 黒</strong>: 地 ${res.blackTerritory} + アゲハマ ${res.blackPrisoners} = <strong>${res.blackTotal}目</strong></div>
+         <div><strong>○ 白</strong>: 地 ${res.whiteTerritory} + アゲハマ ${res.whitePrisoners} + コミ ${res.komi} = <strong>${res.whiteTotal}目</strong></div>`
+      : `<div><strong>● 黒</strong>: 地 ${res.blackTerritory} + 盤上石 ${res.blackStonesOnBoard} = <strong>${res.blackTotal}目</strong></div>
+         <div><strong>○ 白</strong>: 地 ${res.whiteTerritory} + 盤上石 ${res.whiteStonesOnBoard} + コミ ${res.komi} = <strong>${res.whiteTotal}目</strong></div>`;
+    document.getElementById('scoring-detail').innerHTML = detailHtml;
   }
 
   function getStarPoints(boardSize) {
@@ -759,7 +791,7 @@
       for (const [dx, dy] of ORTHO_DIRS) {
         const nx = cx + dx;
         const ny = cy + dy;
-        if (!inBounds(nx, ny)) continue;
+        if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
         if (targetBoard[ny][nx] === 0) {
           liberties.add(`${nx},${ny}`);
         } else if (targetBoard[ny][nx] === color && !visited[ny][nx]) {
@@ -772,7 +804,7 @@
   }
 
   function evaluateMove(playerColor, x, y) {
-    if (board[y][x] !== 0) return { ok: false, reason: 'occupied' };
+    if (board[y][x] !== 0) return { valid: false, reason: 'すでに石があります' };
 
     const nextBoard = board.map(row => [...row]);
     nextBoard[y][x] = playerColor;
@@ -782,7 +814,7 @@
     for (const [dx, dy] of ORTHO_DIRS) {
       const nx = x + dx;
       const ny = y + dy;
-      if (!inBounds(nx, ny)) continue;
+      if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
       if (nextBoard[ny][nx] === opponent) {
         const group = getGroupAndLiberties(nextBoard, nx, ny);
         if (group.liberties === 0) {
@@ -795,15 +827,106 @@
     }
 
     const myGroup = getGroupAndLiberties(nextBoard, x, y);
-    if (myGroup.liberties === 0) return { ok: false, reason: 'suicide' };
+    if (myGroup.liberties === 0) {
+      return { valid: false, reason: '自殺手のため打てません' };
+    }
 
     const nextBoardStr = JSON.stringify(nextBoard);
-    if (recentBoards.includes(nextBoardStr)) return { ok: false, reason: 'ko' };
+    if (recentBoards.includes(nextBoardStr)) {
+      return { valid: false, reason: 'コウのためすぐには取り返せません' };
+    }
 
-    return { ok: true, nextBoard, capturedCount, myGroup, prevBoardStr: JSON.stringify(board) };
+    return {
+      valid: true,
+      nextBoard,
+      capturedCount,
+      prevBoardStr: JSON.stringify(board)
+    };
   }
 
-  function saveHistorySnapshot() {
+  function updateTimersUI() {
+    const bEl = document.getElementById('black-timer');
+    const wEl = document.getElementById('white-timer');
+    if (byoyomiSec <= 0) {
+      bEl.textContent = '無制限';
+      wEl.textContent = '無制限';
+      bEl.classList.remove('urgent');
+      wEl.classList.remove('urgent');
+      return;
+    }
+    bEl.textContent = `残り ${Math.ceil(playerTimers[1])}秒`;
+    wEl.textContent = `残り ${Math.ceil(playerTimers[2])}秒`;
+    bEl.classList.toggle('urgent', currentTurn === 1 && playerTimers[1] <= 5);
+    wEl.classList.toggle('urgent', currentTurn === 2 && playerTimers[2] <= 5);
+  }
+
+  function updateUI() {
+    if (isOnlineMode()) return;
+    document.getElementById('black-cap').textContent = captures[1];
+    document.getElementById('white-cap').textContent = captures[2];
+    document.getElementById('panel-black').classList.toggle('active-turn', currentTurn === 1 && phase === 'playing');
+    document.getElementById('panel-white').classList.toggle('active-turn', currentTurn === 2 && phase === 'playing');
+    document.getElementById('panel-black').classList.remove('me');
+    document.getElementById('panel-white').classList.remove('me');
+
+    const bot = isBotMode();
+    document.getElementById('black-label').textContent = bot ? '● 黒番 (あなた)' : '● 黒番';
+    document.getElementById('white-label').textContent = bot ? '○ 白番 (Bot)' : '○ 白番';
+
+    const statusEl = document.getElementById('turn-status');
+    const oneColorTag = oneColorMode ? '【一色碁】' : '';
+    if (phase === 'playing') {
+      if (bot && currentTurn === 2) {
+        statusEl.textContent = `${oneColorTag}Bot（白）が思考中...`;
+      } else {
+        statusEl.textContent = `${oneColorTag}${currentTurn === 1 ? '黒' : '白'}の番です`;
+      }
+    } else if (phase === 'scoring') {
+      statusEl.textContent = `${oneColorTag}終局整地モード：死石を指定してください`;
+    } else {
+      statusEl.textContent = `${oneColorTag}対局終了`;
+    }
+
+    const lockActions = phase !== 'playing' || (bot && currentTurn === 2);
+    document.getElementById('undo-btn').disabled = lockActions || moveHistory.length === 0;
+    document.getElementById('pass-btn').disabled = lockActions;
+    document.getElementById('start-scoring-btn').disabled = phase !== 'playing';
+    document.getElementById('resign-btn').disabled = lockActions;
+    updateOneColorControlUI();
+    updateTimersUI();
+  }
+
+  function startTurnTimer() {
+    clearInterval(timerInterval);
+    if (isOnlineMode()) return;
+    let lastTick = Date.now();
+    timerInterval = setInterval(() => {
+      if (phase !== 'playing' || byoyomiSec <= 0 || isOnlineMode()) return;
+      const now = Date.now();
+      const dt = (now - lastTick) / 1000;
+      lastTick = now;
+
+      const prevSec = Math.ceil(playerTimers[currentTurn]);
+      playerTimers[currentTurn] -= dt;
+      const curSec = Math.ceil(playerTimers[currentTurn]);
+
+      if (curSec !== prevSec && curSec <= 5 && curSec > 0) {
+        playWarningBeep();
+      }
+
+      if (playerTimers[currentTurn] <= 0) {
+        playerTimers[currentTurn] = 0;
+        updateTimersUI();
+        const loser = currentTurn === 1 ? '黒' : '白';
+        const winner = currentTurn === 1 ? '白' : '黒';
+        endGame(`${winner}の中押し勝ち（時間切れ）`, `${loser}の秒読み時間が切れました。`);
+      } else {
+        updateTimersUI();
+      }
+    }, 100);
+  }
+
+  function saveSnapshot() {
     moveHistory.push({
       board: board.map(r => [...r]),
       captures: { ...captures },
@@ -814,68 +937,132 @@
     });
   }
 
-  function placeStoneLocal(playerColor, x, y) {
-    if (phase !== 'playing' || playerColor !== currentTurn) return false;
-    const res = evaluateMove(playerColor, x, y);
-    if (!res.ok) {
-      if (!isBotTurn()) {
-        if (res.reason === 'suicide') showMessage('自殺手のため打てません');
-        if (res.reason === 'ko') showMessage('コウのためすぐには取り返せません');
-      }
+  function executeMove(x, y) {
+    if (phase !== 'playing') return false;
+    const res = evaluateMove(currentTurn, x, y);
+    if (!res.valid) {
+      showMessage(res.reason);
       return false;
     }
 
-    saveHistorySnapshot();
-
+    saveSnapshot();
     recentBoards.push(res.prevBoardStr);
     if (recentBoards.length > 2) recentBoards.shift();
 
     board = res.nextBoard;
-    captures[playerColor] += res.capturedCount;
-    lastMove = { x, y, color: playerColor };
+    captures[currentTurn] += res.capturedCount;
+    lastMove = { x, y, color: currentTurn };
     consecutivePasses = 0;
 
     playStoneSound(res.capturedCount > 0);
-    switchTurnLocal();
+    switchTurn();
     return true;
   }
 
-  function switchTurnLocal() {
+  function switchTurn() {
     currentTurn = currentTurn === 1 ? 2 : 1;
-    if (byoyomiSecondsSetting > 0) {
-      playerTimers[currentTurn] = byoyomiSecondsSetting;
-    }
-    lastTimerTick = performance.now();
+    if (byoyomiSec > 0) playerTimers[currentTurn] = byoyomiSec;
     updateUI();
     draw();
 
-    if (phase === 'playing' && isBotTurn()) {
-      scheduleBotMove();
+    if (phase === 'playing' && isBotMode() && currentTurn === 2) {
+      clearTimeout(botTimer);
+      botTimer = setTimeout(runBotTurn, 420);
     }
   }
 
-  function passTurnLocal() {
-    if (phase !== 'playing') return;
-    saveHistorySnapshot();
-    consecutivePasses++;
-    const passer = currentTurn === 1 ? '黒' : '白';
-    showMessage(`${passer}がパスしました（連続${consecutivePasses}回目）`);
+  function runBotTurn() {
+    if (phase !== 'playing' || !isBotMode() || currentTurn !== 2) return;
 
-    if (consecutivePasses >= 2) {
-      enterScoringPhaseLocal();
+    const candidates = [];
+    const starSet = new Set();
+    for (const sx of getStarPoints(size)) {
+      for (const sy of getStarPoints(size)) starSet.add(`${sx},${sy}`);
+    }
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (board[y][x] !== 0) continue;
+        const evalRes = evaluateMove(2, x, y);
+        if (!evalRes.valid) continue;
+
+        let score = 0;
+        score += evalRes.capturedCount * 120;
+
+        let adjBlack = 0, adjWhite = 0, adjEmpty = 0;
+        for (const [dx, dy] of ORTHO_DIRS) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+          const cell = board[ny][nx];
+          if (cell === 1) {
+            adjBlack++;
+            const g = getGroupAndLiberties(board, nx, ny);
+            if (g.liberties === 2) score += 35;
+          } else if (cell === 2) {
+            adjWhite++;
+            const g = getGroupAndLiberties(board, nx, ny);
+            if (g.liberties === 1) score += 90;
+          } else {
+            adjEmpty++;
+          }
+        }
+
+        if (adjWhite === 4 && adjBlack === 0 && adjEmpty === 0) score -= 500;
+        const edgeDist = Math.min(x, size - 1 - x, y, size - 1 - y);
+        if (edgeDist === 0) score -= 18;
+        else if (edgeDist === 2 || edgeDist === 3) score += 16;
+
+        if (starSet.has(`${x},${y}`)) score += 22;
+        if (adjBlack > 0) score += 12;
+        if (adjWhite > 0 && adjWhite <= 2) score += 10;
+
+        score += Math.random() * 14;
+        candidates.push({ x, y, score });
+      }
+    }
+
+    if (candidates.length === 0) {
+      passTurn(true);
       return;
     }
-    switchTurnLocal();
+
+    candidates.sort((a, b) => b.score - a.score);
+    if (candidates[0].score < -50 && moveHistory.length > size * size * 0.6) {
+      passTurn(true);
+      return;
+    }
+
+    executeMove(candidates[0].x, candidates[0].y);
   }
 
-  function undoMoveLocal() {
-    if (phase !== 'playing' || moveHistory.length === 0) return;
-    clearTimeout(botActionTimer);
+  function passTurn(fromBot = false) {
+    if (phase !== 'playing') return;
+    if (!fromBot && isBotMode() && currentTurn === 2) return;
 
-    let snap = moveHistory.pop();
-    if (isBotMode() && snap.currentTurn === 2 && moveHistory.length > 0) {
-      snap = moveHistory.pop();
+    saveSnapshot();
+    consecutivePasses++;
+    const passer = currentTurn === 1 ? '黒' : '白';
+    showMessage(`${passer}がパスしました`);
+
+    if (consecutivePasses >= 2) {
+      enterScoringMode();
+      return;
     }
+    switchTurn();
+  }
+
+  function undoMove() {
+    if (phase !== 'playing' || moveHistory.length === 0) return;
+    if (isBotMode() && currentTurn === 2) return;
+
+    clearTimeout(botTimer);
+    let steps = (isBotMode() && moveHistory.length >= 2) ? 2 : 1;
+    let snap = null;
+    while (steps > 0 && moveHistory.length > 0) {
+      snap = moveHistory.pop();
+      steps--;
+    }
+    if (!snap) return;
 
     board = snap.board;
     captures = snap.captures;
@@ -883,140 +1070,18 @@
     lastMove = snap.lastMove;
     currentTurn = snap.currentTurn;
     consecutivePasses = snap.consecutivePasses;
+    if (byoyomiSec > 0) playerTimers[currentTurn] = byoyomiSec;
 
-    if (byoyomiSecondsSetting > 0) {
-      playerTimers[currentTurn] = byoyomiSecondsSetting;
-    }
+    showMessage('1手戻しました');
     updateUI();
     draw();
-    showMessage('1手戻しました');
   }
 
-  // Bot思考
-  function getGroupIdMap(targetBoard) {
-    const map = Array.from({ length: size }, () => Array(size).fill(-1));
-    let id = 0;
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (targetBoard[y][x] !== 0 && map[y][x] === -1) {
-          const color = targetBoard[y][x];
-          const q = [[x, y]];
-          map[y][x] = id;
-          while (q.length > 0) {
-            const [cx, cy] = q.shift();
-            for (const [dx, dy] of ORTHO_DIRS) {
-              const nx = cx + dx, ny = cy + dy;
-              if (inBounds(nx, ny) && targetBoard[ny][nx] === color && map[ny][nx] === -1) {
-                map[ny][nx] = id;
-                q.push([nx, ny]);
-              }
-            }
-          }
-          id++;
-        }
-      }
-    }
-    return map;
-  }
-
-  function chooseBotMove() {
-    const botColor = 2;
-    const oppColor = 1;
-    const groupMap = getGroupIdMap(board);
-    let bestMove = null;
-    let bestScore = -Infinity;
-
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (board[y][x] !== 0) continue;
-        const evalRes = evaluateMove(botColor, x, y);
-        if (!evalRes.ok) continue;
-
-        let score = 0;
-        if (evalRes.capturedCount > 0) score += 160 * evalRes.capturedCount;
-
-        const adjOwnGroups = new Set();
-        let adjOwnCount = 0;
-        for (const [dx, dy] of ORTHO_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === botColor) {
-            adjOwnCount++;
-            adjOwnGroups.add(groupMap[ny][nx]);
-            const beforeG = getGroupAndLiberties(board, nx, ny);
-            if (beforeG.liberties === 1 && evalRes.myGroup.liberties >= 2) {
-              score += 120 + beforeG.stones.length * 15;
-            } else if (beforeG.liberties === 2 && evalRes.myGroup.liberties >= 3) {
-              score += 55;
-            }
-          }
-        }
-        if (adjOwnGroups.size >= 2) score += 65;
-
-        const adjOppGroups = new Set();
-        for (const [dx, dy] of ORTHO_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === oppColor) {
-            adjOppGroups.add(groupMap[ny][nx]);
-            const afterOpp = getGroupAndLiberties(evalRes.nextBoard, nx, ny);
-            if (afterOpp.liberties === 1) score += 70 + afterOpp.stones.length * 10;
-            else if (afterOpp.liberties === 2) score += 35;
-          }
-        }
-        if (adjOppGroups.size >= 2) score += 75;
-
-        if (adjOwnCount === 4 && adjOwnGroups.size === 1) score -= 150;
-
-        for (const [dx, dy] of DIAG_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === botColor) score += 8;
-        }
-
-        const edgeDist = Math.min(x, size - 1 - x, y, size - 1 - y);
-        const preferredLine = size === 9 ? 2 : 3;
-        if (edgeDist === preferredLine || edgeDist === preferredLine - 1) score += 14;
-        else if (edgeDist === 0) score -= 12;
-
-        score += Math.random() * 6;
-        if (score > bestScore) {
-          bestScore = score;
-          bestMove = { x, y };
-        }
-      }
-    }
-
-    if (!bestMove || bestScore < -20) return null;
-    return bestMove;
-  }
-
-  function scheduleBotMove() {
-    clearTimeout(botActionTimer);
-    botActionTimer = setTimeout(() => {
-      if (phase !== 'playing' || !isBotTurn()) return;
-      const move = chooseBotMove();
-      if (!move) passTurnLocal();
-      else placeStoneLocal(2, move.x, move.y);
-    }, 450);
-  }
-
-  // ===== 終局処理（ローカル用） =====
-  function renderScoringSummaryHTML(res) {
-    let summaryText = '';
-    if (res.ruleSet === 'japanese') {
-      summaryText = `
-        <div><strong>● 黒（日本ルール）</strong><br>地: ${res.blackTerritory}目 + アゲハマ: ${res.blackPrisoners} (内死石${res.deadWhiteCount}) = <strong>${res.blackTotal}目</strong></div>
-        <div><strong>○ 白（日本ルール）</strong><br>地: ${res.whiteTerritory}目 + アゲハマ: ${res.whitePrisoners} (内死石${res.deadBlackCount}) + コミ${res.komi} = <strong>${res.whiteTotal}目</strong></div>
-      `;
-    } else {
-      summaryText = `
-        <div><strong>● 黒（中国ルール）</strong><br>地: ${res.blackTerritory}目 + 盤上石: ${res.blackStonesOnBoard} = <strong>${res.blackTotal}目</strong></div>
-        <div><strong>○ 白（中国ルール）</strong><br>地: ${res.whiteTerritory}目 + 盤上石: ${res.whiteStonesOnBoard} + コミ${res.komi} = <strong>${res.whiteTotal}目</strong></div>
-      `;
-    }
-    document.getElementById('scoring-detail').innerHTML = summaryText;
-  }
-
-  function autoDetectDeadStonesLocal() {
+  function enterScoringMode() {
+    clearTimeout(botTimer);
+    phase = 'scoring';
     deadStones.clear();
+
     const visited = Array.from({ length: size }, () => Array(size).fill(false));
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
@@ -1029,9 +1094,29 @@
         }
       }
     }
+
+    document.getElementById('scoring-banner').style.display = 'block';
+    computeTerritoryAndScore();
+    updateUI();
+    draw();
   }
 
-  function computeTerritoryAndScoreLocal() {
+  function toggleDeadStoneGroup(x, y) {
+    if (board[y][x] === 0) return;
+    const g = getGroupAndLiberties(board, x, y);
+    const key = `${x},${y}`;
+    const isCurrentlyDead = deadStones.has(key);
+
+    for (const [sx, sy] of g.stones) {
+      if (isCurrentlyDead) deadStones.delete(`${sx},${sy}`);
+      else deadStones.add(`${sx},${sy}`);
+    }
+    playWarningBeep();
+    computeTerritoryAndScore();
+    draw();
+  }
+
+  function computeTerritoryAndScore() {
     const cleanBoard = board.map((row, y) =>
       row.map((cell, x) => (deadStones.has(`${x},${y}`) ? 0 : cell))
     );
@@ -1071,7 +1156,7 @@
             region.push([cx, cy]);
             for (const [dx, dy] of ORTHO_DIRS) {
               const nx = cx + dx, ny = cy + dy;
-              if (!inBounds(nx, ny)) continue;
+              if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
               if (cleanBoard[ny][nx] === 0 && !visited[ny][nx]) {
                 visited[ny][nx] = true;
                 q.push([nx, ny]);
@@ -1096,73 +1181,61 @@
 
     const komi = parseFloat(document.getElementById('komi-select').value);
     const ruleSet = document.getElementById('rule-set').value;
+
     const blackPrisoners = captures[1] + deadWhiteCount;
     const whitePrisoners = captures[2] + deadBlackCount;
 
-    let blackTotal = ruleSet === 'japanese' ? (blackTerritory + blackPrisoners) : (blackTerritory + blackStonesOnBoard);
-    let whiteTotal = ruleSet === 'japanese' ? (whiteTerritory + whitePrisoners + komi) : (whiteTerritory + whiteStonesOnBoard + komi);
+    let blackTotal = 0;
+    let whiteTotal = 0;
 
-    const res = {
-      blackTotal, whiteTotal, blackTerritory, whiteTerritory,
-      blackPrisoners, whitePrisoners, deadWhiteCount, deadBlackCount,
-      blackStonesOnBoard, whiteStonesOnBoard, komi, ruleSet
-    };
-    renderScoringSummaryHTML(res);
-    return res;
-  }
-
-  function enterScoringPhaseLocal() {
-    clearTimeout(botActionTimer);
-    phase = 'scoring';
-    autoDetectDeadStonesLocal();
-    computeTerritoryAndScoreLocal();
-    document.getElementById('scoring-banner').style.display = 'block';
-    updateUI();
-    draw();
-  }
-
-  function toggleDeadGroupLocal(x, y) {
-    if (board[y][x] === 0) return;
-    const g = getGroupAndLiberties(board, x, y);
-    const isCurrentlyDead = deadStones.has(`${x},${y}`);
-    for (const [sx, sy] of g.stones) {
-      if (isCurrentlyDead) deadStones.delete(`${sx},${sy}`);
-      else deadStones.add(`${sx},${sy}`);
+    if (ruleSet === 'japanese') {
+      blackTotal = blackTerritory + blackPrisoners;
+      whiteTotal = whiteTerritory + whitePrisoners + komi;
+    } else {
+      blackTotal = blackTerritory + blackStonesOnBoard;
+      whiteTotal = whiteTerritory + whiteStonesOnBoard + komi;
     }
-    playBeepSound(740, 0.05);
-    computeTerritoryAndScoreLocal();
-    draw();
+
+    renderScoringSummaryHTML({
+      blackTotal,
+      whiteTotal,
+      blackTerritory,
+      whiteTerritory,
+      blackPrisoners,
+      whitePrisoners,
+      blackStonesOnBoard,
+      whiteStonesOnBoard,
+      komi,
+      ruleSet
+    });
+
+    return { blackTotal, whiteTotal, komi, ruleSet };
   }
 
-  function confirmFinalResultLocal() {
-    const res = computeTerritoryAndScoreLocal();
-    phase = 'finished';
+  function confirmFinalScore() {
+    const res = computeTerritoryAndScore();
     document.getElementById('scoring-banner').style.display = 'none';
-    updateUI();
-    draw();
-
     const diff = Math.abs(res.blackTotal - res.whiteTotal);
     let title = '終局結果：持碁（引き分け）';
     if (res.blackTotal > res.whiteTotal) title = `終局結果：黒の ${diff}目 勝ち！`;
     else if (res.whiteTotal > res.blackTotal) title = `終局結果：白の ${diff}目 勝ち！`;
 
-    const detail = `黒合計: ${res.blackTotal}目  /  白合計: ${res.whiteTotal}目（コミ ${res.komi}目）
+    const reason = `黒合計: ${res.blackTotal}目  /  白合計: ${res.whiteTotal}目（コミ ${res.komi}目）
 ルール: ${res.ruleSet === 'japanese' ? '日本ルール（地＋アゲハマ）' : '中国ルール（地＋盤上石）'}`;
-    showGameOverLocal(title, detail);
+    endGame(title, reason);
   }
 
-  function showGameOverLocal(title, reason) {
+  function endGame(title, reason) {
+    clearTimeout(botTimer);
     phase = 'finished';
-    clearTimeout(botActionTimer);
     document.getElementById('scoring-banner').style.display = 'none';
-    updateUI();
-    draw();
     document.getElementById('gameover-title').textContent = title;
     document.getElementById('gameover-reason').textContent = reason;
     document.getElementById('gameover-overlay').style.display = 'flex';
+    updateUI();
+    draw();
   }
 
-  // ===== 描画処理（オンライン＆ローカル両対応の一色碁ロジック） =====
   function draw() {
     ctx.fillStyle = '#dcb35c';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1186,30 +1259,8 @@
     for (const x of stars) {
       for (const y of stars) {
         ctx.beginPath();
-        ctx.arc(padding + x * cellW, padding + y * cellH, 3.5, 0, Math.PI * 2);
+        ctx.arc(padding + x * cellW, padding + y * cellH, 3.2, 0, Math.PI * 2);
         ctx.fill();
-      }
-    }
-
-    // 一色碁判定：
-    // オンライン対局時：自分が対局席(黒1 or 白2)に座っていて、かつ「自分の手番」の間だけ自分の石の色一色になる！
-    // 相手の手番の間や観戦中・整地中は本来の白黒の色が見える。
-    // ローカル対局時：黒番(プレイヤー1)の手番の間だけ黒一色になり、白番(相手)の手番中は本来の色が見える。
-    const isOneColorChecked = document.getElementById('one-color-mode').checked;
-    let hideColorsNow = false;
-    let monochromeColor = 1;
-
-    if (isOneColorChecked && phase === 'playing') {
-      if (isOnlineMode()) {
-        if ((myOnlineRole === 1 || myOnlineRole === 2) && currentTurn === myOnlineRole) {
-          hideColorsNow = true;
-          monochromeColor = myOnlineRole;
-        }
-      } else {
-        if (currentTurn === 1) {
-          hideColorsNow = true;
-          monochromeColor = 1;
-        }
       }
     }
 
@@ -1230,23 +1281,25 @@
       }
     }
 
+    const revealColors = oneColorMode && phase === 'finished';
+
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const stoneColor = board[y] ? board[y][x] : 0;
-        if (stoneColor === 0) continue;
+        const stone = board[y] ? board[y][x] : 0;
+        if (stone === 0) continue;
 
         const cx = padding + x * cellW;
         const cy = padding + y * cellH;
-        const radius = cellW * 0.47;
+        const radius = cellW * 0.46;
         const isDead = (phase === 'scoring' || phase === 'finished') && deadStones.has(`${x},${y}`);
+
+        const displayColor = (oneColorMode && !revealColors) ? 1 : stone;
 
         ctx.save();
         if (isDead) ctx.globalAlpha = 0.4;
 
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-
-        const displayColor = hideColorsNow ? monochromeColor : stoneColor;
         ctx.fillStyle = displayColor === 1 ? '#111' : '#fff';
         ctx.fill();
         ctx.strokeStyle = '#333';
@@ -1265,7 +1318,7 @@
           ctx.stroke();
         } else if (lastMove && lastMove.x === x && lastMove.y === y) {
           ctx.beginPath();
-          ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
+          ctx.arc(cx, cy, radius * 0.35, 0, Math.PI * 2);
           ctx.strokeStyle = displayColor === 1 ? '#fff' : '#000';
           ctx.lineWidth = 2;
           ctx.stroke();
@@ -1275,216 +1328,15 @@
     }
   }
 
-  function updateUI() {
-    const mode = getOpponentMode();
-    if (mode === 'online') {
-      const p1Name = onlinePlayers[1] ? onlinePlayers[1].name : '空き席';
-      const p2Name = onlinePlayers[2] ? onlinePlayers[2].name : '空き席';
-      document.getElementById('label-1').textContent = `● 黒番: ${p1Name}${myOnlineRole === 1 ? ' (自分)' : ''}`;
-      document.getElementById('label-2').textContent = `○ 白番: ${p2Name}${myOnlineRole === 2 ? ' (自分)' : ''}`;
-      document.getElementById('panel-1').classList.toggle('me', myOnlineRole === 1);
-      document.getElementById('panel-2').classList.toggle('me', myOnlineRole === 2);
-    } else {
-      const bot = mode === 'bot';
-      document.getElementById('label-1').textContent = bot ? '● 黒番 (あなた)' : '● 黒番 (プレイヤー1)';
-      document.getElementById('label-2').textContent = bot ? '○ 白番 (Bot)' : '○ 白番 (プレイヤー2)';
-      document.getElementById('panel-1').classList.remove('me');
-      document.getElementById('panel-2').classList.remove('me');
-    }
-
-    document.getElementById('panel-1').classList.toggle('active-turn', currentTurn === 1 && phase === 'playing');
-    document.getElementById('panel-2').classList.toggle('active-turn', currentTurn === 2 && phase === 'playing');
-
-    document.getElementById('cap-1').textContent = captures[1];
-    document.getElementById('cap-2').textContent = captures[2];
-
-    const isOneColor = document.getElementById('one-color-mode').checked;
-    const statusEl = document.getElementById('turn-status');
-
-    if (phase === 'playing') {
-      if (isOnlineMode()) {
-        if (myOnlineRole === 0) {
-          statusEl.textContent = `観戦中：現在 ${currentTurn === 1 ? '黒' : '白'} のターン`;
-        } else if (currentTurn === myOnlineRole) {
-          statusEl.textContent = isOneColor
-            ? 'あなたのターン：【一色碁】盤上がすべて同じ色になっています'
-            : 'あなたのターン：盤面をクリックして着手';
-        } else {
-          statusEl.textContent = isOneColor
-            ? '相手のターン：今は白黒の色が見えています'
-            : '相手のターン：相手が着手を考えています...';
-        }
-      } else if (isBotTurn()) {
-        statusEl.textContent = isOneColor
-          ? '白（Bot）のターン：今は白黒の色が見えています'
-          : '白（Bot）が思考中...';
-      } else {
-        const turnName = currentTurn === 1 ? '黒' : '白';
-        if (isOneColor && currentTurn === 1) {
-          statusEl.textContent = '黒のターン：【一色碁モード】盤上が黒一色になっています';
-        } else {
-          statusEl.textContent = `${turnName}のターン：盤面をクリックして着手`;
-        }
-      }
-    } else if (phase === 'scoring') {
-      statusEl.textContent = '終局整地モード：死石をクリックで指定し「終局確定」を押してください';
-    } else {
-      statusEl.textContent = '対局終了（「対局開始 / リセット」で再戦できます）';
-    }
-
-    if (isOnlineMode()) {
-      const isPlayer = (myOnlineRole === 1 || myOnlineRole === 2);
-      const isMyTurn = isPlayer && (currentTurn === myOnlineRole);
-      document.getElementById('undo-btn').disabled = !(phase === 'playing' && isPlayer && onlineCanUndo);
-      document.getElementById('pass-btn').disabled = !(phase === 'playing' && isMyTurn);
-      document.getElementById('start-scoring-btn').disabled = !(phase === 'playing' && isPlayer);
-      document.getElementById('resign-btn').disabled = !(phase === 'playing' && isPlayer);
-    } else {
-      const disablePlayBtns = (phase !== 'playing') || isBotTurn();
-      document.getElementById('undo-btn').disabled = disablePlayBtns || moveHistory.length === 0;
-      document.getElementById('pass-btn').disabled = disablePlayBtns;
-      document.getElementById('start-scoring-btn').disabled = (phase !== 'playing');
-      document.getElementById('resign-btn').disabled = disablePlayBtns;
-    }
-  }
-
-  // 秒読みタイマー
-  let lastBeepSec = -1;
-  function timerLoop(now) {
-    const dt = (now - lastTimerTick) / 1000;
-    lastTimerTick = now;
-
-    if (!isOnlineMode() && phase === 'playing' && byoyomiSecondsSetting > 0) {
-      playerTimers[currentTurn] -= dt;
-      const ceilSec = Math.ceil(playerTimers[currentTurn]);
-      if (ceilSec <= 5 && ceilSec >= 1 && ceilSec !== lastBeepSec) {
-        lastBeepSec = ceilSec;
-        playBeepSound(ceilSec <= 3 ? 1040 : 780, 0.08);
-      }
-
-      if (playerTimers[currentTurn] <= 0) {
-        const loser = currentTurn === 1 ? '黒' : '白';
-        const winner = currentTurn === 1 ? '白' : '黒';
-        showGameOverLocal(`${winner}の中押し勝ち（時間切れ）`, `${loser}の持ち時間が切れました。`);
-      }
-    }
-
-    for (const pId of [1, 2]) {
-      const el = document.getElementById(`timer-${pId}`);
-      if (byoyomiSecondsSetting === 0) {
-        el.textContent = '⏱ 無制限';
-        el.classList.remove('urgent');
-      } else {
-        const sec = Math.max(0, playerTimers[pId]).toFixed(1);
-        el.textContent = `⏱ ${sec}秒`;
-        el.classList.toggle('urgent', phase === 'playing' && currentTurn === pId && playerTimers[pId] <= 5.0);
-      }
-    }
-
-    requestAnimationFrame(timerLoop);
-  }
-
-  canvas.addEventListener('click', (e) => {
-    initAudio();
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const clickX = (e.clientX - rect.left) * scaleX;
-    const clickY = (e.clientY - rect.top) * scaleY;
-
-    const x = Math.round((clickX - padding) / cellW);
-    const y = Math.round((clickY - padding) / cellH);
-    if (!inBounds(x, y)) return;
-
-    if (isOnlineMode()) {
-      if (phase === 'playing') {
-        socket.emit('stdPlayMove', { x, y });
-      } else if (phase === 'scoring') {
-        socket.emit('stdToggleDeadStone', { x, y });
-      }
-      return;
-    }
-
-    if (phase === 'playing') {
-      if (!isBotTurn()) placeStoneLocal(currentTurn, x, y);
-    } else if (phase === 'scoring') {
-      toggleDeadGroupLocal(x, y);
-    }
-  });
-
-  document.getElementById('undo-btn').addEventListener('click', () => {
-    initAudio();
-    if (isOnlineMode()) socket.emit('stdUndo');
-    else undoMoveLocal();
-  });
-
-  document.getElementById('pass-btn').addEventListener('click', () => {
-    initAudio();
-    if (isOnlineMode()) socket.emit('stdPass');
-    else if (!isBotTurn()) passTurnLocal();
-  });
-
-  document.getElementById('start-scoring-btn').addEventListener('click', () => {
-    initAudio();
-    if (isOnlineMode()) socket.emit('stdEnterScoring');
-    else enterScoringPhaseLocal();
-  });
-
-  document.getElementById('resign-btn').addEventListener('click', () => {
-    initAudio();
-    if (isOnlineMode()) {
-      socket.emit('stdResign');
-      return;
-    }
-    if (phase !== 'playing' || isBotTurn()) return;
-    const loser = currentTurn === 1 ? '黒' : '白';
-    const winner = currentTurn === 1 ? '白' : '黒';
-    showGameOverLocal(`${winner}の中押し勝ち！`, `${loser}が投了しました。`);
-  });
-
-  document.getElementById('resume-play-btn').addEventListener('click', () => {
-    if (isOnlineMode()) {
-      socket.emit('stdResumePlay');
-      return;
-    }
-    phase = 'playing';
-    consecutivePasses = 0;
-    deadStones.clear();
-    territoryMap = [];
-    document.getElementById('scoring-banner').style.display = 'none';
-    updateUI();
-    draw();
-  });
-
-  document.getElementById('confirm-result-btn').addEventListener('click', () => {
-    initAudio();
-    if (isOnlineMode()) socket.emit('stdConfirmResult');
-    else confirmFinalResultLocal();
-  });
-
-  document.getElementById('one-color-mode').addEventListener('change', () => {
-    updateUI();
-    draw();
-  });
-
-  document.getElementById('online-join-btn').addEventListener('click', () => {
-    initAudio();
-    connectOnlineRoom();
-  });
-  document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 1));
-  document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 2));
-  document.getElementById('spectate-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 0));
-
-  function startNewGame() {
-    if (isOnlineMode()) {
-      socket.emit('stdNewGame', readCurrentSettingsFromUI());
-      return;
-    }
-
-    clearTimeout(botActionTimer);
+  function startNewLocalGame() {
+    clearTimeout(botTimer);
     size = parseInt(document.getElementById('board-size').value, 10);
     cellW = (canvas.width - padding * 2) / (size - 1);
     cellH = (canvas.height - padding * 2) / (size - 1);
+
+    const handicap = parseInt(document.getElementById('handicap-select').value, 10);
+    byoyomiSec = parseInt(document.getElementById('byoyomi-select').value, 10);
+    oneColorMode = document.getElementById('one-color-checkbox').checked;
 
     board = Array.from({ length: size }, () => Array(size).fill(0));
     captures = { 1: 0, 2: 0 };
@@ -1495,75 +1347,185 @@
     phase = 'playing';
     deadStones.clear();
     territoryMap = [];
-    lastBeepSec = -1;
 
-    const handicap = parseInt(document.getElementById('handicap-select').value, 10);
     if (handicap > 0) {
       const coords = getHandicapCoords(size, handicap);
-      for (const [hx, hy] of coords) {
-        board[hy][hx] = 1;
-      }
+      for (const [hx, hy] of coords) board[hy][hx] = 1;
       currentTurn = 2;
     } else {
       currentTurn = 1;
     }
 
-    byoyomiSecondsSetting = parseInt(document.getElementById('byoyomi-sec').value, 10);
-    playerTimers = { 1: byoyomiSecondsSetting, 2: byoyomiSecondsSetting };
-    lastTimerTick = performance.now();
-
+    playerTimers = { 1: byoyomiSec, 2: byoyomiSec };
     document.getElementById('scoring-banner').style.display = 'none';
     document.getElementById('gameover-overlay').style.display = 'none';
-    document.getElementById('message-box').textContent = '';
-
     updateUI();
     draw();
+    startTurnTimer();
 
-    if (isBotTurn()) {
-      scheduleBotMove();
+    if (isBotMode() && currentTurn === 2) {
+      botTimer = setTimeout(runBotTurn, 450);
     }
   }
 
-  document.getElementById('restart-btn').addEventListener('click', () => { initAudio(); startNewGame(); });
-  document.getElementById('overlay-restart-btn').addEventListener('click', () => { initAudio(); startNewGame(); });
+  function triggerRestart() {
+    if (isOnlineMode()) {
+      socket.emit('stdNewGame', readCurrentSettings());
+    } else {
+      startNewLocalGame();
+    }
+  }
+
+  canvas.addEventListener('click', (e) => {
+    initAudio();
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const x = Math.round(((e.clientX - rect.left) * scaleX - padding) / cellW);
+    const y = Math.round(((e.clientY - rect.top) * scaleY - padding) / cellH);
+    if (x < 0 || x >= size || y < 0 || y >= size) return;
+
+    if (isOnlineMode()) {
+      if (phase === 'scoring') socket.emit('stdToggleDeadStone', { x, y });
+      else if (phase === 'playing') socket.emit('stdPlayMove', { x, y });
+      return;
+    }
+
+    if (phase === 'scoring') {
+      toggleDeadStoneGroup(x, y);
+      return;
+    }
+    if (phase !== 'playing') return;
+    if (isBotMode() && currentTurn === 2) return;
+
+    executeMove(x, y);
+  });
+
+  document.getElementById('undo-btn').addEventListener('click', () => {
+    initAudio();
+    if (isOnlineMode()) socket.emit('stdUndo');
+    else undoMove();
+  });
+
+  document.getElementById('pass-btn').addEventListener('click', () => {
+    initAudio();
+    if (isOnlineMode()) socket.emit('stdPass');
+    else passTurn(false);
+  });
+
+  document.getElementById('start-scoring-btn').addEventListener('click', () => {
+    initAudio();
+    if (isOnlineMode()) socket.emit('stdEnterScoring');
+    else enterScoringMode();
+  });
+
+  document.getElementById('resume-play-btn').addEventListener('click', () => {
+    if (isOnlineMode()) {
+      socket.emit('stdResumePlay');
+    } else {
+      phase = 'playing';
+      consecutivePasses = 0;
+      deadStones.clear();
+      territoryMap = [];
+      document.getElementById('scoring-banner').style.display = 'none';
+      updateUI();
+      draw();
+    }
+  });
+
+  document.getElementById('confirm-result-btn').addEventListener('click', () => {
+    initAudio();
+    if (isOnlineMode()) socket.emit('stdConfirmResult');
+    else confirmFinalScore();
+  });
+
+  document.getElementById('resign-btn').addEventListener('click', () => {
+    initAudio();
+    if (phase !== 'playing') return;
+    if (isOnlineMode()) {
+      socket.emit('stdResign');
+      return;
+    }
+    if (isBotMode() && currentTurn === 2) return;
+    const loser = currentTurn === 1 ? '黒' : '白';
+    const winner = currentTurn === 1 ? '白' : '黒';
+    endGame(`${winner}の中押し勝ち！`, `${loser}が投了しました。`);
+  });
+
+  document.getElementById('restart-btn').addEventListener('click', () => {
+    initAudio();
+    triggerRestart();
+  });
+
+  document.getElementById('overlay-restart-btn').addEventListener('click', () => {
+    initAudio();
+    triggerRestart();
+  });
+
   document.getElementById('overlay-close-btn').addEventListener('click', () => {
     document.getElementById('gameover-overlay').style.display = 'none';
   });
+
+  document.getElementById('one-color-checkbox').addEventListener('change', (e) => {
+    initAudio();
+    const desired = e.target.checked;
+    if (oneColorMode && !desired && phase !== 'finished') {
+      e.target.checked = true;
+      showMessage('⚠️ 一色碁は対局が終了するまで解除できません');
+      return;
+    }
+
+    if (isOnlineMode()) {
+      socket.emit('stdToggleOneColor', desired);
+    } else {
+      oneColorMode = desired;
+      updateOneColorControlUI();
+      draw();
+      if (oneColorMode) showMessage('⚫ 一色碁モードがONになりました（対局終了まで解除できません）');
+    }
+  });
+
+  document.getElementById('online-join-btn').addEventListener('click', () => {
+    initAudio();
+    connectOnlineRoom();
+  });
+
+  document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 1));
+  document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 2));
+  document.getElementById('spectate-btn').addEventListener('click', () => socket.emit('stdSwitchRole', 0));
 
   document.getElementById('opponent-mode').addEventListener('change', () => {
     const online = isOnlineMode();
     document.getElementById('online-box').classList.toggle('visible', online);
     if (online) {
+      clearInterval(timerInterval);
+      clearTimeout(botTimer);
       connectOnlineRoom();
     } else {
-      startNewGame();
+      startNewLocalGame();
     }
   });
 
-  ['board-size', 'handicap-select', 'byoyomi-sec'].forEach(id => {
-    document.getElementById(id).addEventListener('change', () => {
-      if (id === 'handicap-select') {
-        const h = parseInt(document.getElementById('handicap-select').value, 10);
-        document.getElementById('komi-select').value = h > 0 ? '0' : '6.5';
-      }
-      startNewGame();
-    });
+  document.getElementById('handicap-select').addEventListener('change', (e) => {
+    const h = parseInt(e.target.value, 10);
+    document.getElementById('komi-select').value = h > 0 ? '0' : '6.5';
+    triggerRestart();
   });
 
-  ['komi-select', 'rule-set'].forEach(id => {
+  ['board-size', 'komi-select', 'rule-set', 'byoyomi-select'].forEach(id => {
     document.getElementById(id).addEventListener('change', () => {
       if (isOnlineMode()) {
-        startNewGame();
+        triggerRestart();
       } else if (phase === 'scoring') {
-        computeTerritoryAndScoreLocal();
+        computeTerritoryAndScore();
         draw();
+      } else {
+        startNewLocalGame();
       }
     });
   });
 
-  // 初期表示時はオンラインモードとして自動接続
   connectOnlineRoom();
-  requestAnimationFrame(timerLoop);
 </script>
 </body>
 </html>
