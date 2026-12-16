@@ -1435,14 +1435,18 @@ io.on('connection', (socket) => {
     const oldSpectators = new Set(room.spectators);
     const oldUsers = { ...room.users };
 
+    const lockUntilGameEnd = !room.gameOver && Boolean(room.settings?.noSkillCards);
     const mergedSettings = newSettings
       ? {
           ...room.settings,
           ...newSettings,
-          // 一度「カードをお互い使わない」を有効にした対局では最後まで外せない
-          noSkillCards: Boolean(room.settings?.noSkillCards) || Boolean(newSettings.noSkillCards)
+          // 対局中は最後まで外せないが、対局終了後の新規対局では解除可能
+          noSkillCards: lockUntilGameEnd || Boolean(newSettings.noSkillCards)
         }
-      : room.settings;
+      : {
+          ...room.settings,
+          noSkillCards: lockUntilGameEnd
+        };
 
     cardRooms[roomId] = createCardRoom(mergedSettings);
     cardRooms[roomId].seats = oldSeats;
