@@ -431,9 +431,10 @@
   <div class="study-panel" style="flex:1 1 280px; max-width:330px; background:#27272a; border:2px solid #52525b; border-radius:8px; padding:10px; box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; font-weight:bold; gap:6px; flex-wrap:wrap;">
       <span style="color:#e4e4e7;">● 黒の読み盤</span>
-      <div style="display:flex; gap:4px;">
+      <div style="display:flex; gap:4px; flex-wrap:wrap;">
         <button type="button" id="study-undo-1">1手戻す</button>
         <button type="button" id="study-reset-1">現局面同期</button>
+        <button type="button" id="study-popout-1" title="別ウィンドウで開く">🗗 別窓</button>
       </div>
     </div>
     <canvas id="study-goban-1" width="310" height="310" style="width:100%; max-width:310px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
@@ -448,9 +449,10 @@
   <div class="study-panel" style="flex:1 1 280px; max-width:330px; background:#27272a; border:2px solid #52525b; border-radius:8px; padding:10px; box-sizing:border-box;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; font-weight:bold; gap:6px; flex-wrap:wrap;">
       <span style="color:#e4e4e7;">○ 白の読み盤</span>
-      <div style="display:flex; gap:4px;">
+      <div style="display:flex; gap:4px; flex-wrap:wrap;">
         <button type="button" id="study-undo-2">1手戻す</button>
         <button type="button" id="study-reset-2">現局面同期</button>
+        <button type="button" id="study-popout-2" title="別ウィンドウで開く">🗗 別窓</button>
       </div>
     </div>
     <canvas id="study-goban-2" width="310" height="310" style="width:100%; max-width:310px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
@@ -660,12 +662,17 @@
   }
 
   // ===== Socket.IO イベント受信（オンラインモード） =====
+  let studyBoards = {
+    1: Array.from({ length: 19 }, () => Array(19).fill(0)),
+    2: Array.from({ length: 19 }, () => Array(19).fill(0))
+  };
+  let studyMoves = { 1: [], 2: [] };
+
   socket.on('stdAssigned', ({ role }) => {
     onlineConnected = true;
     myOnlineRole = role;
     updateUI();
     draw();
-    drawAllStudyBoards();
   });
 
   socket.on('stdState', (state) => {
@@ -734,6 +741,7 @@
 
     updateUI();
     draw();
+    if (typeof drawAllStudyBoards === 'function') drawAllStudyBoards();
   });
 
   socket.on('stdTimerSync', ({ playerTimers: srvTimers, currentTurn: srvTurn }) => {
@@ -1723,11 +1731,7 @@
   });
 
 
-  let studyBoards = {
-    1: Array.from({ length: size }, () => Array(size).fill(0)),
-    2: Array.from({ length: size }, () => Array(size).fill(0))
-  };
-  let studyMoves = { 1: [], 2: [] };
+
 
   function drawStudyBoard(side) {
     const sCanvas = document.getElementById(`study-goban-${side}`);
@@ -1800,17 +1804,24 @@
     const y = Math.round((clickY - pad) / ch);
     if (!inBounds(x, y)) return;
 
-    if (isOnlineMode()) {
-      socket.emit('stdPlayStudyMove', { side, x, y });
-      return;
+    if (!studyBoards[side] || !studyBoards[side][y]) {
+      studyBoards[side] = Array.from({ length: size }, () => Array(size).fill(0));
     }
+    if (studyBoards[side][y][x] !== 0) return;
 
-    if (!studyBoards[side] || !studyBoards[side][y] || studyBoards[side][y][x] !== 0) return;
-    const last = studyMoves[side][studyMoves[side].length - 1];
+    const moves = studyMoves[side] || [];
+    const last = moves[moves.length - 1];
     const color = last ? (last.color === 1 ? 2 : 1) : currentTurn;
+
+    // クリックした瞬間に画面へ即座に反映し、オンライン時はサーバーにも送信して相手と共有
     studyBoards[side][y][x] = color;
-    studyMoves[side].push({ x, y, color });
+    moves.push({ x, y, color });
+    studyMoves[side] = moves;
     drawStudyBoard(side);
+
+    if (isOnlineMode()) {
+      socket.emit('stdPlayStudyMove', { side, x, y, color });
+    }
   }
 
   [1, 2].forEach(side => {
@@ -1845,6 +1856,124 @@
       });
     }
   });
+
+
+  function openStudyPopout(side) {
+    const label = side === 1 ? '● 黒の読み盤' : '○ 白の読み盤';
+    const roomId = document.getElementById('online-room').value.trim() || 'std1';
+    const win = window.open('', `study_win_${side}_${roomId}`, 'width=520,height=580,resizable=yes');
+    if (!win) {
+      alert('ポップアップがブロックされました。ブラウザの設定で許可してください。');
+      return;
+    }
+    win.document.write(`<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><title>${label}（別ウィンドウ検討盤）</title>
+<style>
+  body { margin:0; padding:12px; background:#18181b; color:#fff; font-family:sans-serif; display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; }
+  button { padding:6px 12px; font-weight:bold; background:#27272a; color:#fff; border:1px solid #52525b; border-radius:6px; cursor:pointer; }
+  button:hover { background:#3f3f46; }
+  canvas { max-width:94vw; height:auto; border-radius:6px; cursor:pointer; box-shadow:0 4px 16px rgba(0,0,0,0.6); }
+</style></head>
+<body>
+  <div class="bar">
+    <strong>${label}</strong>
+    <button id="p-undo">1手戻す</button>
+    <button id="p-reset">現局面同期</button>
+  </div>
+  <canvas id="p-canvas" width="460" height="460"></canvas>
+  <script>
+    const openerWin = window.opener;
+    const side = ${side};
+    const cv = document.getElementById('p-canvas');
+    const ctx = cv.getContext('2d');
+    function render() {
+      if (!openerWin || openerWin.closed) return;
+      const sz = openerWin.getStudySize ? openerWin.getStudySize() : 19;
+      const sb = openerWin.getStudyBoard ? openerWin.getStudyBoard(side) : [];
+      const mv = openerWin.getStudyMoves ? openerWin.getStudyMoves(side) : [];
+      const pad = 22;
+      const cw = (cv.width - pad * 2) / (sz - 1);
+      const ch = (cv.height - pad * 2) / (sz - 1);
+      ctx.fillStyle = '#dcb35c';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < sz; i++) {
+        ctx.beginPath(); ctx.moveTo(pad, pad + i * ch); ctx.lineTo(cv.width - pad, pad + i * ch); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pad + i * cw, pad); ctx.lineTo(pad + i * cw, cv.height - pad); ctx.stroke();
+      }
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x++) {
+          const c = sb[y] ? sb[y][x] : 0;
+          if (!c) continue;
+          const cx = pad + x * cw, cy = pad + y * ch, r = cw * 0.45;
+          ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fillStyle = c === 1 ? '#111' : '#fff'; ctx.fill();
+          ctx.strokeStyle = '#333'; ctx.stroke();
+          const idx = mv.findIndex(m => m.x === x && m.y === y);
+          if (idx !== -1) {
+            ctx.fillStyle = c === 1 ? '#facc15' : '#dc2626';
+            ctx.font = 'bold 12px sans-serif';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(String(idx + 1), cx, cy);
+          }
+        }
+      }
+    }
+    cv.addEventListener('click', (e) => {
+      if (!openerWin || openerWin.closed) return;
+      const sz = openerWin.getStudySize();
+      const rect = cv.getBoundingClientRect();
+      const pad = 22;
+      const cw = (cv.width - pad * 2) / (sz - 1);
+      const ch = (cv.height - pad * 2) / (sz - 1);
+      const x = Math.round(((e.clientX - rect.left) * (cv.width / rect.width) - pad) / cw);
+      const y = Math.round(((e.clientY - rect.top) * (cv.height / rect.height) - pad) / ch);
+      openerWin.playStudyFromPopout(side, x, y);
+      render();
+    });
+    document.getElementById('p-undo').addEventListener('click', () => { openerWin.undoStudyFromPopout(side); render(); });
+    document.getElementById('p-reset').addEventListener('click', () => { openerWin.resetStudyFromPopout(side); render(); });
+    render();
+    setInterval(render, 250);
+  <\/script>
+</body></html>`);
+    win.document.close();
+  }
+
+  window.getStudySize = () => size;
+  window.getStudyBoard = (side) => studyBoards[side] || [];
+  window.getStudyMoves = (side) => studyMoves[side] || [];
+  window.playStudyFromPopout = (side, x, y) => {
+    if (!inBounds(x, y)) return;
+    if (!studyBoards[side] || !studyBoards[side][y]) {
+      studyBoards[side] = Array.from({ length: size }, () => Array(size).fill(0));
+    }
+    if (studyBoards[side][y][x] !== 0) return;
+    const moves = studyMoves[side] || [];
+    const last = moves[moves.length - 1];
+    const color = last ? (last.color === 1 ? 2 : 1) : currentTurn;
+    studyBoards[side][y][x] = color;
+    moves.push({ x, y, color });
+    studyMoves[side] = moves;
+    drawStudyBoard(side);
+    if (isOnlineMode()) socket.emit('stdPlayStudyMove', { side, x, y, color });
+  };
+  window.undoStudyFromPopout = (side) => {
+    const btn = document.getElementById(`study-undo-${side}`);
+    if (btn) btn.click();
+  };
+  window.resetStudyFromPopout = (side) => {
+    const btn = document.getElementById(`study-reset-${side}`);
+    if (btn) btn.click();
+  };
+
+  [1, 2].forEach(side => {
+    const popBtn = document.getElementById(`study-popout-${side}`);
+    if (popBtn) popBtn.addEventListener('click', () => openStudyPopout(side));
+  });
+  drawAllStudyBoards();
 
   // 初期表示時はオンラインモードとして自動接続
   connectOnlineRoom();
