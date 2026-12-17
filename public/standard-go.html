@@ -426,6 +426,18 @@
   </div>
 </div>
 
+
+<div id="ai-analysis-bar" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; width:630px; max-width:96vw; background:#1e1b4b; border:1px solid #6366f1; border-radius:8px; padding:8px 12px; margin-bottom:8px; box-sizing:border-box; font-size:12px;">
+  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+    <strong id="ai-status-badge" style="color:#a5b4fc;">🤖 AI検討: 未接続</strong>
+    <span id="ai-eval-text" style="color:#e0e7ff;"></span>
+  </div>
+  <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#c7d2fe;">
+    <input type="checkbox" id="ai-overlay-toggle" checked>
+    <span>候補手を表示</span>
+  </label>
+</div>
+
 <div class="boards-row" style="display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; justify-content:center; width:100%; max-width:1320px; padding:0 12px; box-sizing:border-box;">
   <!-- 左：黒の検討盤 -->
   <div class="study-panel" style="flex:1 1 280px; max-width:330px; background:#27272a; border:2px solid #52525b; border-radius:8px; padding:10px; box-sizing:border-box;">
@@ -668,6 +680,64 @@
   };
   let studyMoves = { 1: [], 2: [] };
 
+
+  let latestAiAnalysis = null;
+
+  function updateAiStatusBar() {
+    const badge = document.getElementById('ai-status-badge');
+    const evalText = document.getElementById('ai-eval-text');
+    if (!badge || !evalText) return;
+    if (!latestAiAnalysis) {
+      badge.textContent = '🤖 AI検討: 未接続';
+      badge.style.color = '#94a3b8';
+      evalText.textContent = '（ローカルの katago-worker.js を接続すると全員で見られます）';
+      return;
+    }
+    badge.textContent = `🟢 AI検討: ${latestAiAnalysis.workerName || 'KataGo AI'}`;
+    badge.style.color = '#34d399';
+    const wrB = (latestAiAnalysis.winrateBlack * 100).toFixed(1);
+    const lead = latestAiAnalysis.scoreLeadBlack;
+    const leadStr = lead >= 0 ? `黒+${lead.toFixed(1)}目` : `白+${Math.abs(lead).toFixed(1)}目`;
+    const visitsStr = latestAiAnalysis.visits ? ` / ${latestAiAnalysis.visits} visits` : '';
+    evalText.textContent = `黒勝率 ${wrB}% (${leadStr})${visitsStr}`;
+  }
+
+  function drawAiCandidates() {
+    const show = document.getElementById('ai-overlay-toggle')?.checked;
+    if (!show || !latestAiAnalysis || !Array.isArray(latestAiAnalysis.candidates)) return;
+    latestAiAnalysis.candidates.forEach((cand, idx) => {
+      if (cand.x == null || cand.y == null || !inBounds(cand.x, cand.y)) return;
+      const cx = padding + cand.x * cellW;
+      const cy = padding + cand.y * cellH;
+      const r = cellW * 0.42;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = idx === 0 ? 'rgba(52, 211, 153, 0.85)' : 'rgba(99, 102, 241, 0.78)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = idx === 0 ? '#ecfdf5' : '#e0e7ff';
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold ${Math.max(10, Math.round(cellW * 0.34))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = cand.winrate != null ? `${Math.round(cand.winrate * 100)}` : String(idx + 1);
+      ctx.fillText(label, cx, cy);
+      ctx.restore();
+    });
+  }
+
+  socket.on('stdAiUpdate', (data) => {
+    latestAiAnalysis = data || null;
+    updateAiStatusBar();
+    draw();
+  });
+
+  document.getElementById('ai-overlay-toggle')?.addEventListener('change', () => draw());
+
   socket.on('stdAssigned', ({ role }) => {
     onlineConnected = true;
     myOnlineRole = role;
@@ -707,6 +777,10 @@
     onlinePlayers = state.players;
     if (state.studyBoards) studyBoards = state.studyBoards;
     if (state.studyMoves) studyMoves = state.studyMoves;
+    if (state.aiAnalysis !== undefined) {
+      latestAiAnalysis = state.aiAnalysis;
+      updateAiStatusBar();
+    }
 
     document.getElementById('online-spec-badge').textContent = `👁 観戦: ${state.spectatorCount}人`;
 
@@ -1470,6 +1544,7 @@
     }
 
     requestAnimationFrame(timerLoop);
+    if (typeof drawAiCandidates === 'function') drawAiCandidates();
   }
 
   canvas.addEventListener('click', (e) => {

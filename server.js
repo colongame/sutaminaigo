@@ -193,6 +193,9 @@ function createStandardRoom(settings = {}) {
       1: [],
       2: []
     },
+    aiAnalysis: null,
+    aiWorkerName: null,
+    aiWorkerId: null,
     users: {},
     seats: { 1: null, 2: null },
     spectators: new Set()
@@ -320,6 +323,8 @@ function serializeStandardRoom(room) {
     resultData: room.resultData,
     studyBoards: room.studyBoards,
     studyMoves: room.studyMoves,
+    aiAnalysis: room.aiAnalysis,
+    aiWorkerName: room.aiWorkerName,
     scoringSummary,
     players: {
       1: blackUser ? { id: room.seats[1], name: blackUser.name } : null,
@@ -962,6 +967,53 @@ io.on('connection', (socket) => {
     room.studyBoards[targetSide] = room.board.map(row => [...row]);
     room.studyMoves[targetSide] = [];
     broadcastStdState(roomId);
+  });
+
+
+  // ===== 2b. 外部AIワーカー（ローカルKataGo解析の中継） =====
+  socket.on('stdAiWorkerJoin', ({ roomId, workerName = 'KataGo AI' }) => {
+    if (!roomId) return;
+    socket.join(`std_${roomId}`);
+    socket.stdAiRoomId = roomId;
+    if (!standardRooms[roomId]) {
+      standardRooms[roomId] = createStandardRoom({});
+    }
+    const room = standardRooms[roomId];
+    room.aiWorkerId = socket.id;
+    room.aiWorkerName = String(workerName || 'KataGo AI').slice(0, 24);
+    broadcastStdState(roomId, 'stdToast', `AI解析ワーカー「${room.aiWorkerName}」が接続しました`);
+    socket.emit('stdAiRequestAnalysis', {
+      roomId,
+      size: room.settings.size,
+      board: room.board,
+      komi: room.settings.komi,
+      currentTurn: room.currentTurn
+    });
+  });
+
+  socket.on('stdAiUpdate', ({ roomId, workerName, winrateBlack, scoreLeadBlack, candidates = [], visits = 0 }) => {
+    const targetRoomId = roomId || socket.stdAiRoomId;
+    const room = standardRooms[targetRoomId];
+    if (!room) return;
+    room.aiWorkerId = socket.id;
+    if (workerName) room.aiWorkerName = String(workerName).slice(0, 24);
+    room.aiAnalysis = {
+      workerName: room.aiWorkerName || 'KataGo AI',
+      winrateBlack: typeof winrateBlack === 'number' ? winrateBlack : 0.5,
+      scoreLeadBlack: typeof scoreLeadBlack === 'number' ? scoreLeadBlack : 0,
+      visits: Number(visits) || 0,
+      candidates: Array.isArray(candidates) ? candidates.slice(0, 6) : [],
+      updatedAt: Date.now()
+    };
+    io.to(`std_${targetRoomId}`).emit('stdAiUpdate', room.aiAnalysis);
+  });
+
+  socket.on('stdAiClear', ({ roomId }) => {
+    const targetRoomId = roomId || socket.stdAiRoomId;
+    const room = standardRooms[targetRoomId];
+    if (!room) return;
+    room.aiAnalysis = null;
+    io.to(`std_${targetRoomId}`).emit('stdAiUpdate', null);
   });
 
   socket.on('stdPass', () => {
