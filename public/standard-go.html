@@ -426,28 +426,34 @@
   </div>
 </div>
 
-<canvas id="goban" width="600" height="630"></canvas>
-<div class="study-area" style="display:flex; flex-wrap:wrap; gap:12px; width:630px; max-width:96vw; margin-top:10px; justify-content:space-between;">
-  <div class="study-panel" style="flex:1; min-width:280px; background:#27272a; border:1px solid #52525b; border-radius:8px; padding:8px;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px; font-weight:bold;">
-      <span>● 黒の検討盤（読み共有）</span>
+<div class="boards-row" style="display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; justify-content:center; width:100%; max-width:1320px; padding:0 12px; box-sizing:border-box;">
+  <!-- 左：黒の検討盤 -->
+  <div class="study-panel" style="flex:1 1 280px; max-width:330px; background:#27272a; border:2px solid #52525b; border-radius:8px; padding:10px; box-sizing:border-box;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; font-weight:bold; gap:6px; flex-wrap:wrap;">
+      <span style="color:#e4e4e7;">● 黒の読み盤</span>
       <div style="display:flex; gap:4px;">
         <button type="button" id="study-undo-1">1手戻す</button>
         <button type="button" id="study-reset-1">現局面同期</button>
       </div>
     </div>
-    <canvas id="study-goban-1" width="280" height="280" style="width:100%; max-width:280px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
+    <canvas id="study-goban-1" width="310" height="310" style="width:100%; max-width:310px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
   </div>
 
-  <div class="study-panel" style="flex:1; min-width:280px; background:#27272a; border:1px solid #52525b; border-radius:8px; padding:8px;">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px; font-weight:bold;">
-      <span>○ 白の検討盤（読み共有）</span>
+  <!-- 中央：本局の盤面 -->
+  <div style="flex:0 0 auto; display:flex; justify-content:center;">
+    <canvas id="goban" width="600" height="630"></canvas>
+  </div>
+
+  <!-- 右：白の検討盤 -->
+  <div class="study-panel" style="flex:1 1 280px; max-width:330px; background:#27272a; border:2px solid #52525b; border-radius:8px; padding:10px; box-sizing:border-box;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; font-weight:bold; gap:6px; flex-wrap:wrap;">
+      <span style="color:#e4e4e7;">○ 白の読み盤</span>
       <div style="display:flex; gap:4px;">
         <button type="button" id="study-undo-2">1手戻す</button>
         <button type="button" id="study-reset-2">現局面同期</button>
       </div>
     </div>
-    <canvas id="study-goban-2" width="280" height="280" style="width:100%; max-width:280px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
+    <canvas id="study-goban-2" width="310" height="310" style="width:100%; max-width:310px; height:auto; display:block; margin:0 auto; border-radius:4px; cursor:pointer;"></canvas>
   </div>
 </div>
 
