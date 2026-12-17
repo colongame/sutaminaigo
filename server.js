@@ -185,6 +185,14 @@ function createStandardRoom(settings = {}) {
     playerTimers: { 1: byoyomiSec, 2: byoyomiSec },
     lastTick: Date.now(),
     resultData: null,
+    studyBoards: {
+      1: Array.from({ length: size }, () => Array(size).fill(0)),
+      2: Array.from({ length: size }, () => Array(size).fill(0))
+    },
+    studyMoves: {
+      1: [],
+      2: []
+    },
     users: {},
     seats: { 1: null, 2: null },
     spectators: new Set()
@@ -310,6 +318,8 @@ function serializeStandardRoom(room) {
     playerTimers: room.playerTimers,
     canUndo: room.moveHistory.length > 0 && room.phase === 'playing',
     resultData: room.resultData,
+    studyBoards: room.studyBoards,
+    studyMoves: room.studyMoves,
     scoringSummary,
     players: {
       1: blackUser ? { id: room.seats[1], name: blackUser.name } : null,
@@ -905,6 +915,53 @@ io.on('connection', (socket) => {
     room.lastTick = Date.now();
 
     broadcastStdState(roomId, 'stdSound', { type: 'stone', isCapture: capturedCount > 0 });
+  });
+
+
+  socket.on('stdPlayStudyMove', ({ side, x, y, color }) => {
+    const roomId = socket.stdRoomId;
+    const room = standardRooms[roomId];
+    if (!room) return;
+    const targetSide = side === 2 ? 2 : 1;
+    const size = room.settings.size;
+    if (x < 0 || x >= size || y < 0 || y >= size) return;
+
+    const sBoard = room.studyBoards[targetSide];
+    if (!sBoard || !sBoard[y] || sBoard[y][x] !== 0) return;
+
+    const moves = room.studyMoves[targetSide];
+    const lastMove = moves[moves.length - 1];
+    const stoneColor = (color === 1 || color === 2)
+      ? color
+      : (lastMove ? (lastMove.color === 1 ? 2 : 1) : room.currentTurn);
+
+    sBoard[y][x] = stoneColor;
+    moves.push({ x, y, color: stoneColor });
+    broadcastStdState(roomId);
+  });
+
+  socket.on('stdUndoStudyMove', (side) => {
+    const roomId = socket.stdRoomId;
+    const room = standardRooms[roomId];
+    if (!room) return;
+    const targetSide = side === 2 ? 2 : 1;
+    const moves = room.studyMoves[targetSide];
+    if (!moves || moves.length === 0) return;
+    const popped = moves.pop();
+    if (room.studyBoards[targetSide] && room.studyBoards[targetSide][popped.y]) {
+      room.studyBoards[targetSide][popped.y][popped.x] = 0;
+    }
+    broadcastStdState(roomId);
+  });
+
+  socket.on('stdResetStudyBoard', (side) => {
+    const roomId = socket.stdRoomId;
+    const room = standardRooms[roomId];
+    if (!room) return;
+    const targetSide = side === 2 ? 2 : 1;
+    room.studyBoards[targetSide] = room.board.map(row => [...row]);
+    room.studyMoves[targetSide] = [];
+    broadcastStdState(roomId);
   });
 
   socket.on('stdPass', () => {
