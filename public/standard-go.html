@@ -741,7 +741,7 @@
 
     updateUI();
     draw();
-    if (typeof drawAllStudyBoards === 'function') drawAllStudyBoards();
+    syncStudyVisibility();
   });
 
   socket.on('stdTimerSync', ({ playerTimers: srvTimers, currentTurn: srvTurn }) => {
@@ -1593,8 +1593,10 @@
     if (oneColorLocked && phase !== 'finished') {
       e.target.checked = !e.target.checked;
       showMessage('対局中は一局終わるまで変更できません');
+      syncStudyVisibility();
       return;
     }
+    syncStudyVisibility();
     if (isOnlineMode()) {
       socket.emit('stdToggleOneColor', e.target.checked);
       return;
@@ -1788,11 +1790,13 @@
   }
 
   function drawAllStudyBoards() {
+    if (isOneColorActiveNow()) return;
     drawStudyBoard(1);
     drawStudyBoard(2);
   }
 
   function handleStudyClick(side, e) {
+    if (isOneColorActiveNow()) return;
     const sCanvas = document.getElementById(`study-goban-${side}`);
     const rect = sCanvas.getBoundingClientRect();
     const pad = 16;
@@ -1946,7 +1950,7 @@
   window.getStudyBoard = (side) => studyBoards[side] || [];
   window.getStudyMoves = (side) => studyMoves[side] || [];
   window.playStudyFromPopout = (side, x, y) => {
-    if (!inBounds(x, y)) return;
+    if (isOneColorActiveNow() || !inBounds(x, y)) return;
     if (!studyBoards[side] || !studyBoards[side][y]) {
       studyBoards[side] = Array.from({ length: size }, () => Array(size).fill(0));
     }
@@ -1975,6 +1979,25 @@
   });
   drawAllStudyBoards();
 
+
+  function isOneColorActiveNow() {
+    const ocEl = document.getElementById('one-color-mode');
+    return Boolean(ocEl && ocEl.checked);
+  }
+
+  function syncStudyVisibility() {
+    const hidden = isOneColorActiveNow();
+    const area = document.querySelector('.boards-row .study-panel')?.parentElement;
+    // Toggle both left and right study panels cleanly
+    document.querySelectorAll('.boards-row .study-panel').forEach(panel => {
+      panel.style.display = hidden ? 'none' : '';
+    });
+    if (!hidden && typeof drawAllStudyBoards === 'function') {
+      drawAllStudyBoards();
+    }
+  }
+
+  syncStudyVisibility();
   // 初期表示時はオンラインモードとして自動接続
   connectOnlineRoom();
   requestAnimationFrame(timerLoop);
