@@ -303,6 +303,7 @@
       <select id="opponent-mode">
         <option value="online">🌐 オンライン対戦（合言葉ルーム）</option>
         <option value="bot">🤖 1人用（Bot戦）</option>
+        <option value="katago-bot">⚔️ KataGoボット戦（AI対戦）</option>
         <option value="pvp">👥 2人対戦（同じ画面で交互）</option>
       </select>
 
@@ -641,8 +642,13 @@
     return getOpponentMode() === 'online';
   }
 
+  function isKataGoBotMode() {
+    return getOpponentMode() === 'katago-bot';
+  }
+
   function isBotMode() {
-    return getOpponentMode() === 'bot';
+    const m = getOpponentMode();
+    return m === 'bot' || m === 'katago-bot';
   }
 
   function isBotTurn() {
@@ -705,26 +711,30 @@
   function drawAiCandidates() {
     const show = document.getElementById('ai-overlay-toggle')?.checked;
     if (!show || !latestAiAnalysis || !Array.isArray(latestAiAnalysis.candidates)) return;
+
     latestAiAnalysis.candidates.forEach((cand, idx) => {
-      if (cand.x == null || cand.y == null || !inBounds(cand.x, cand.y)) return;
+      if (cand == null || cand.x == null || cand.y == null || !inBounds(cand.x, cand.y)) return;
       const cx = padding + cand.x * cellW;
       const cy = padding + cand.y * cellH;
-      const r = cellW * 0.42;
+      const r = Math.max(9, cellW * 0.42);
 
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = idx === 0 ? 'rgba(52, 211, 153, 0.85)' : 'rgba(99, 102, 241, 0.78)';
+      ctx.fillStyle = idx === 0 ? 'rgba(16, 185, 129, 0.90)' : 'rgba(79, 70, 229, 0.82)';
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = idx === 0 ? '#ecfdf5' : '#e0e7ff';
+      ctx.lineWidth = idx === 0 ? 3 : 2;
+      ctx.strokeStyle = '#ffffff';
       ctx.stroke();
 
-      ctx.fillStyle = '#0f172a';
-      ctx.font = `bold ${Math.max(10, Math.round(cellW * 0.34))}px sans-serif`;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.max(9, Math.round(cellW * 0.32))}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const label = cand.winrate != null ? `${Math.round(cand.winrate * 100)}` : String(idx + 1);
+      const wrNum = typeof cand.winrate === 'number'
+        ? Math.round(cand.winrate <= 1 ? cand.winrate * 100 : cand.winrate)
+        : null;
+      const label = wrNum != null ? `${wrNum}%` : `#${idx + 1}`;
       ctx.fillText(label, cx, cy);
       ctx.restore();
     });
@@ -1113,7 +1123,14 @@
     clearTimeout(botActionTimer);
     botActionTimer = setTimeout(() => {
       if (phase !== 'playing' || !isBotTurn()) return;
-      const move = chooseBotMove();
+      let move = null;
+      if (isKataGoBotMode() && latestAiAnalysis && Array.isArray(latestAiAnalysis.candidates)) {
+        const cand = latestAiAnalysis.candidates.find(c =>
+          c && inBounds(c.x, c.y) && evaluateMove(2, c.x, c.y).ok
+        );
+        if (cand) move = { x: cand.x, y: cand.y };
+      }
+      if (!move) move = chooseBotMove();
       if (!move) passTurnLocal();
       else placeStoneLocal(2, move.x, move.y);
     }, 450);
@@ -1409,6 +1426,10 @@
         ctx.restore();
       }
     }
+
+    if (typeof drawAiCandidates === 'function') {
+      drawAiCandidates();
+    }
   }
 
   function updateUI() {
@@ -1421,9 +1442,11 @@
       document.getElementById('panel-1').classList.toggle('me', myOnlineRole === 1);
       document.getElementById('panel-2').classList.toggle('me', myOnlineRole === 2);
     } else {
-      const bot = mode === 'bot';
+      const bot = mode === 'bot' || mode === 'katago-bot';
       document.getElementById('label-1').textContent = bot ? '● 黒番 (あなた)' : '● 黒番 (プレイヤー1)';
-      document.getElementById('label-2').textContent = bot ? '○ 白番 (Bot)' : '○ 白番 (プレイヤー2)';
+      document.getElementById('label-2').textContent = bot
+        ? (mode === 'katago-bot' ? '○ 白番 (KataGo)' : '○ 白番 (Bot)')
+        : '○ 白番 (プレイヤー2)';
       document.getElementById('panel-1').classList.remove('me');
       document.getElementById('panel-2').classList.remove('me');
     }
