@@ -1016,6 +1016,60 @@ io.on('connection', (socket) => {
     io.to(`std_${targetRoomId}`).emit('stdAiUpdate', null);
   });
 
+  socket.on('stdBotPlayMove', ({ roomId, x, y, color = 2 }) => {
+    const targetRoomId = roomId || socket.stdAiRoomId;
+    const room = standardRooms[targetRoomId];
+    if (!room || room.phase !== 'playing') return;
+    const botColor = color === 1 ? 1 : 2;
+    if (room.currentTurn !== botColor) return;
+
+    const size = room.settings.size;
+    if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] !== 0) return;
+
+    const nextBoard = room.board.map(r => [...r]);
+    nextBoard[y][x] = botColor;
+    const opponent = botColor === 1 ? 2 : 1;
+    let capturedCount = 0;
+
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
+      if (nextBoard[ny][nx] === opponent) {
+        const group = getGroupAndLibertiesGeneric(nextBoard, nx, ny, size);
+        if (group.liberties === 0) {
+          for (const [sx, sy] of group.stones) {
+            nextBoard[sy][sx] = 0;
+            capturedCount++;
+          }
+        }
+      }
+    }
+
+    const myGroup = getGroupAndLibertiesGeneric(nextBoard, x, y, size);
+    if (myGroup.liberties === 0) return;
+
+    const nextBoardStr = JSON.stringify(nextBoard);
+    if (room.recentBoards.includes(nextBoardStr)) return;
+
+    if (typeof pushStdHistory === 'function') pushStdHistory(room);
+    room.recentBoards.push(JSON.stringify(room.board));
+    if (room.recentBoards.length > 2) room.recentBoards.shift();
+
+    room.board = nextBoard;
+    room.captures[botColor] += capturedCount;
+    room.lastMove = { x, y, color: botColor };
+    room.consecutivePasses = 0;
+    room.oneColorLocked = true;
+    room.currentTurn = opponent;
+    if (room.settings.byoyomiSec > 0) {
+      room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
+    }
+    room.lastTick = Date.now();
+
+    io.to(`std_${targetRoomId}`).emit('stdSound', { type: 'stone', isCapture: capturedCount > 0 });
+    if (typeof emitStdState === 'function') emitStdState(room);
+  });
+
   socket.on('stdPass', () => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];

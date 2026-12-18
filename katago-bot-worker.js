@@ -6,7 +6,7 @@
  *   set ROOM_ID=bot1
  *   set WORKER_NAME=KataGoBot_GTP
  *   set KATAGO_BIN=C:\katago\katago.exe
- *   set KATAGO_CFG=C:\katago\max2n.cfg
+ *   set KATAGO_CFG=C:\katago\max1n.cfg
  *   set KATAGO_MODEL=C:\katago\kata1-b18c384nbt-s9996604416-d4316597426.bin.gz
  *   node katago-bot-worker.js
  */
@@ -134,6 +134,12 @@ async function handleState(state) {
         scoreLeadBlack: 0,
         visits: 1,
         candidates: [{ x: pt.x, y: pt.y, winrate: 0.5, scoreLead: 0, visits: 1, pv: [gtpMove] }]
+      });
+      socket.emit('stdBotPlayMove', {
+        roomId: ROOM_ID,
+        x: pt.x,
+        y: pt.y,
+        color: 2
       });
     }
   } catch (err) {
