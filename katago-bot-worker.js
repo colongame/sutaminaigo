@@ -1,5 +1,5 @@
 /**
- * katago-bot-worker.js (GTP モード / 1 visit 専用ボットワーカー)
+ * katago-bot-worker.js (v25: GTP モード / 1 visit 専用ボットワーカー + 複数行応答対応 kata-raw-nn 評価取得)
  *
  * 使い方:
  *   set SERVER_URL=https://sutaminaigo.onrender.com
@@ -47,18 +47,34 @@ katago.stderr.on('data', (chunk) => {
   process.stderr.write(`[KataGo stderr] ${chunk}`);
 });
 
+// 複数行GTP応答（kata-raw-nn 0 など）を空行までバッファして返す
 let replyQueue = [];
+let currentReply = null;
+
 const rl = readline.createInterface({ input: katago.stdout });
 rl.on('line', (line) => {
-  const trimmed = line.trim();
-  if (trimmed.startsWith('=')) {
-    const body = trimmed.slice(1).trim();
+  if (currentReply === null) {
+    if (line.startsWith('=') || line.startsWith('?')) {
+      currentReply = {
+        ok: line.startsWith('='),
+        lines: [line.slice(1).trim()]
+      };
+    }
+    return;
+  }
+
+  // GTP応答は空行で終端
+  if (line.trim() === '') {
     const waiter = replyQueue.shift();
-    if (waiter) waiter.resolve(body);
-  } else if (trimmed.startsWith('?')) {
-    const body = trimmed.slice(1).trim();
-    const waiter = replyQueue.shift();
-    if (waiter) waiter.reject(new Error(`GTP error: ${body}`));
+    const text = currentReply.lines.filter((l, i) => !(i === 0 && l === '')).join('\n').trim();
+    const ok = currentReply.ok;
+    currentReply = null;
+    if (waiter) {
+      if (ok) waiter.resolve(text);
+      else waiter.reject(new Error(`GTP error: ${text}`));
+    }
+  } else {
+    currentReply.lines.push(line);
   }
 });
 
@@ -108,6 +124,25 @@ async function syncBoardToGtp(board, size, komi) {
   syncedBoard = board.map((r) => [...r]);
 }
 
+async function evaluateCurrentPosition() {
+  let winrateBlack = 0.5;
+  let scoreLeadBlack = 0;
+  try {
+    const nnText = await sendGtp('kata-raw-nn 0');
+    const wrMatch = nnText.match(/whiteWin\s+([0-9.eE+-]+)/);
+    const leadMatch = nnText.match(/whiteLead\s+([0-9.eE+-]+)/);
+    if (wrMatch) {
+      winrateBlack = Math.max(0, Math.min(1, 1 - parseFloat(wrMatch[1])));
+    }
+    if (leadMatch) {
+      scoreLeadBlack = -parseFloat(leadMatch[1]);
+    }
+  } catch (e) {
+    console.warn('[kata-raw-nn 取得失敗]', e.message);
+  }
+  return { winrateBlack, scoreLeadBlack };
+}
+
 async function handleState(state) {
   if (busy || !state || !state.board) return;
   if (state.phase && state.phase !== 'playing') return;
@@ -125,19 +160,43 @@ async function handleState(state) {
     console.log(`[GTP genmove W] -> ${gtpMove}`);
 
     if (gtpMove.toUpperCase() === 'PASS') {
-      socket.emit('stdBotPlayMove', { roomId: ROOM_ID, pass: true, color: 2 });
-      return;
-    }
-    const pt = gtpToXy(gtpMove, size);
-    if (pt) {
-      syncedBoard[pt.y][pt.x] = 2;
+      const evalRes = await evaluateCurrentPosition();
       socket.emit('stdAiUpdate', {
         roomId: ROOM_ID,
         workerName: WORKER_NAME,
-        winrateBlack: 0.5,
-        scoreLeadBlack: 0,
+        winrateBlack: evalRes.winrateBlack,
+        scoreLeadBlack: evalRes.scoreLeadBlack,
         visits: 1,
-        candidates: [{ x: pt.x, y: pt.y, winrate: 0.5, scoreLead: 0, visits: 1, pv: [gtpMove] }]
+        candidates: []
+      });
+      socket.emit('stdBotPlayMove', { roomId: ROOM_ID, pass: true, color: 2 });
+      return;
+    }
+
+    const pt = gtpToXy(gtpMove, size);
+    if (pt) {
+      syncedBoard[pt.y][pt.x] = 2;
+      const evalRes = await evaluateCurrentPosition();
+      console.log(
+        `[AI評価送信] 黒勝率=${(evalRes.winrateBlack * 100).toFixed(1)}% 目数差=${evalRes.scoreLeadBlack.toFixed(1)}`
+      );
+
+      socket.emit('stdAiUpdate', {
+        roomId: ROOM_ID,
+        workerName: WORKER_NAME,
+        winrateBlack: evalRes.winrateBlack,
+        scoreLeadBlack: evalRes.scoreLeadBlack,
+        visits: 1,
+        candidates: [
+          {
+            x: pt.x,
+            y: pt.y,
+            winrate: evalRes.winrateBlack,
+            scoreLead: evalRes.scoreLeadBlack,
+            visits: 1,
+            pv: [gtpMove]
+          }
+        ]
       });
       socket.emit('stdBotPlayMove', {
         roomId: ROOM_ID,
