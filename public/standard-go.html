@@ -639,7 +639,8 @@
   }
 
   function isOnlineMode() {
-    return getOpponentMode() === 'online';
+    const m = getOpponentMode();
+    return m === 'online' || m === 'katago-bot';
   }
 
   function isKataGoBotMode() {
@@ -1787,9 +1788,13 @@
   });
 
   document.getElementById('opponent-mode').addEventListener('change', () => {
-    const online = isOnlineMode();
+    const mode = getOpponentMode();
+    const online = mode === 'online' || mode === 'katago-bot';
     document.getElementById('online-box').classList.toggle('visible', online);
-    if (online) {
+    if (mode === 'katago-bot') {
+      document.getElementById('online-room').value = 'bot1';
+      connectOnlineRoom();
+    } else if (online) {
       connectOnlineRoom();
     } else {
       startNewGame();
