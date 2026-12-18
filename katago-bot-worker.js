@@ -124,6 +124,10 @@ async function handleState(state) {
     const gtpMove = (await sendGtp('genmove W')).trim();
     console.log(`[GTP genmove W] -> ${gtpMove}`);
 
+    if (gtpMove.toUpperCase() === 'PASS') {
+      socket.emit('stdBotPlayMove', { roomId: ROOM_ID, pass: true, color: 2 });
+      return;
+    }
     const pt = gtpToXy(gtpMove, size);
     if (pt) {
       syncedBoard[pt.y][pt.x] = 2;

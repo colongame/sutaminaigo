@@ -862,6 +862,16 @@ io.on('connection', (socket) => {
     }
 
     const size = room.settings.size;
+    if (arguments[0] && arguments[0].pass) {
+      room.consecutivePasses = (room.consecutivePasses || 0) + 1;
+      room.currentTurn = botColor === 1 ? 2 : 1;
+      if (room.settings.byoyomiSec > 0) {
+        room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
+      }
+      room.lastTick = Date.now();
+      broadcastStdState(targetRoomId, 'stdToast', 'KataGoボットがパスしました');
+      return;
+    }
     if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] !== 0) return;
 
     const nextBoard = room.board.map(r => [...r]);
@@ -1035,7 +1045,7 @@ io.on('connection', (socket) => {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
       if (nextBoard[ny][nx] === opponent) {
-        const group = getGroupAndLibertiesGeneric(nextBoard, nx, ny, size);
+        const group = getGroupAndLibertiesGeneric(nextBoard, size, nx, ny);
         if (group.liberties === 0) {
           for (const [sx, sy] of group.stones) {
             nextBoard[sy][sx] = 0;
@@ -1045,13 +1055,22 @@ io.on('connection', (socket) => {
       }
     }
 
-    const myGroup = getGroupAndLibertiesGeneric(nextBoard, x, y, size);
+    const myGroup = getGroupAndLibertiesGeneric(nextBoard, size, x, y);
     if (myGroup.liberties === 0) return;
 
     const nextBoardStr = JSON.stringify(nextBoard);
     if (room.recentBoards.includes(nextBoardStr)) return;
 
-    if (typeof pushStdHistory === 'function') pushStdHistory(room);
+    if (Array.isArray(room.history)) {
+      room.history.push({
+        board: room.board.map(r => [...r]),
+        captures: { ...room.captures },
+        recentBoards: [...room.recentBoards],
+        lastMove: room.lastMove ? { ...room.lastMove } : null,
+        currentTurn: room.currentTurn,
+        consecutivePasses: room.consecutivePasses
+      });
+    }
     room.recentBoards.push(JSON.stringify(room.board));
     if (room.recentBoards.length > 2) room.recentBoards.shift();
 
@@ -1067,7 +1086,7 @@ io.on('connection', (socket) => {
     room.lastTick = Date.now();
 
     io.to(`std_${targetRoomId}`).emit('stdSound', { type: 'stone', isCapture: capturedCount > 0 });
-    if (typeof emitStdState === 'function') emitStdState(room);
+    broadcastStdState(targetRoomId);
   });
 
   socket.on('stdPass', () => {
