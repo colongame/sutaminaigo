@@ -714,6 +714,7 @@
 
     latestAiAnalysis.candidates.forEach((cand, idx) => {
       if (cand == null || cand.x == null || cand.y == null || !inBounds(cand.x, cand.y)) return;
+      if (board[cand.y]?.[cand.x] !== 0) return;
       const cx = padding + cand.x * cellW;
       const cy = padding + cand.y * cellH;
       const r = Math.max(9, cellW * 0.42);
@@ -1567,7 +1568,6 @@
     }
 
     requestAnimationFrame(timerLoop);
-    if (typeof drawAiCandidates === 'function') drawAiCandidates();
   }
 
   canvas.addEventListener('click', (e) => {
