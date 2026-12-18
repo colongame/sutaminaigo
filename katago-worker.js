@@ -23,6 +23,7 @@ const KATAGO_BIN = process.env.KATAGO_BIN || 'C:\\katago\\katago.exe';
 const KATAGO_CFG = process.env.KATAGO_CFG || 'C:\\katago\\max1n.cfg';
 const KATAGO_MODEL = process.env.KATAGO_MODEL || 'C:\\katago\\kata1-b18c384nbt-s9996604416-d4316597426.bin.gz';
 const MAX_VISITS = Math.max(1, Number(process.env.MAX_VISITS) || 1);
+const BOT_PLAY = process.env.BOT_PLAY === 'true';
 
 const COLS = 'ABCDEFGHJKLMNOPQRST'; // 'I' は飛ばす
 
@@ -122,6 +123,19 @@ rl.on('line', (line) => {
       visits,
       candidates
     });
+
+    // BOT_PLAY=true かつ白番(2)のときだけ、最善手(候補0番目)を自動で打つ
+    if (BOT_PLAY && meta.currentTurn === 2 && candidates.length > 0) {
+      const best = candidates[0];
+      socket.emit('stdBotPlayMove', {
+        roomId: ROOM_ID,
+        x: best.x,
+        y: best.y,
+        color: 2
+      });
+    } else if (BOT_PLAY && meta.currentTurn === 2 && candidates.length === 0) {
+      socket.emit('stdBotPlayMove', { roomId: ROOM_ID, pass: true, color: 2 });
+    }
 
     console.log(
       `[AI送信] id=${res.id} 黒勝率=${(winrateBlack * 100).toFixed(1)}% 目数差=${scoreLeadBlack.toFixed(1)} visits=${visits} 候補=${candidates.length}手`
