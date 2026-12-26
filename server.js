@@ -4,6 +4,13 @@ const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
 
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
 // ===== 超軽量Nano-AI推論エンジン（共通） =====
 const REALTIME_BOT_ID = 'BOT_REALTIME_AI';
 const CARD_BOT_ID = 'BOT_CARD_AI';
@@ -223,6 +230,11 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Renderヘルスチェック用（既存ルートと衝突しない簡易応答）
+app.get('/healthz', (req, res) => {
+  res.status(200).send('ok');
+});
 
 // ===== 共通ヘルパー =====
 const SIZE = 19;
@@ -1967,7 +1979,7 @@ io.on('connection', (socket) => {
     if (cardRoom) {
       removeCardUser(cardRoom, socket.id);
       delete cardRoom.users[socket.id];
-      broadcastCardState(roomId);
+      broadcastCardState(cardRoomId);
       if (!cardRoom.seats[1] && !cardRoom.seats[2] && cardRoom.spectators.size === 0) {
         delete cardRooms[cardRoomId];
       }
@@ -1975,7 +1987,9 @@ io.on('connection', (socket) => {
   });
 });
 
-const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+console.log(`Starting server on ${HOST}:${PORT}...`);
+server.listen(PORT, HOST, () => {
   console.log(`Server running on port ${PORT}`);
 });
