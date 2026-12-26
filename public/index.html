@@ -332,7 +332,8 @@
       <button class="seat-btn" id="seat-2-btn" style="display:none;">○ 白へ参加</button>
       <button class="secondary" id="leave-seat-btn" style="display:none;">👁 観戦へ</button>
       <button class="secondary bgm-on" id="bgm-btn">♪ BGM: ON</button>
-      <button class="secondary" id="reset-btn">盤面リセット</button>
+      <button class="secondary" id="bot-btn" style="background:#7c3aed;">🤖 CPU追加/解除</button>
+    <button class="secondary" id="reset-btn">盤面リセット</button>
     </div>
   </div>
 
@@ -705,6 +706,7 @@
   document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('switchRole', 1));
   document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('switchRole', 2));
   document.getElementById('leave-seat-btn').addEventListener('click', () => socket.emit('switchRole', 0));
+  document.getElementById('bot-btn').addEventListener('click', () => socket.emit('toggleBot'));
   document.getElementById('reset-btn').addEventListener('click', () => socket.emit('resetGame'));
 </script>
 </body>

@@ -2,6 +2,204 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+const fs = require('fs');
+
+// ===== 超軽量Nano-AI推論エンジン（共通） =====
+const REALTIME_BOT_ID = 'BOT_REALTIME_AI';
+const CARD_BOT_ID = 'BOT_CARD_AI';
+
+let realtimeBotModel = null;
+let cardBotModel = null;
+
+try {
+  const raw = fs.readFileSync(path.join(__dirname, 'realtime_go_bot_lite.json'), 'utf8');
+  realtimeBotModel = JSON.parse(raw);
+  console.log('軽量リアルタイム囲碁AIモデル読み込み完了');
+} catch (e) {
+  console.log('realtime_go_bot_lite.json 未配置のため内蔵フォールバックAIで動作します');
+}
+
+try {
+  const raw = fs.readFileSync(path.join(__dirname, 'card_go_bot_lite.json'), 'utf8');
+  cardBotModel = JSON.parse(raw);
+  console.log('軽量カード囲碁AIモデル読み込み完了');
+} catch (e) {
+  console.log('card_go_bot_lite.json 未配置のため内蔵フォールバックAIで動作します');
+}
+
+function conv2dRelu(input, weight, bias) {
+  const outC = weight.length;
+  const inC = weight[0].length;
+  const H = input[0].length;
+  const W = input[0][0].length;
+  const out = Array.from({ length: outC }, () =>
+    Array.from({ length: H }, () => new Float32Array(W))
+  );
+
+  for (let oc = 0; oc < outC; oc++) {
+    const b = bias[oc];
+    const wOc = weight[oc];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let sum = b;
+        for (let ic = 0; ic < inC; ic++) {
+          const wIc = wOc[ic];
+          const inIc = input[ic];
+          for (let ky = -1; ky <= 1; ky++) {
+            const iy = y + ky;
+            if (iy < 0 || iy >= H) continue;
+            const wRow = wIc[ky + 1];
+            const inRow = inIc[iy];
+            for (let kx = -1; kx <= 1; kx++) {
+              const ix = x + kx;
+              if (ix < 0 || ix >= W) continue;
+              sum += inRow[ix] * wRow[kx + 1];
+            }
+          }
+        }
+        out[oc][y][x] = sum > 0 ? sum : 0;
+      }
+    }
+  }
+  return out;
+}
+
+function runRealtimeBotInference(room, botColor) {
+  if (!realtimeBotModel) return null;
+  const size = SIZE;
+  const w = realtimeBotModel.weights;
+  const opp = botColor === 1 ? 2 : 1;
+
+  const makePlane = (val) => Array.from({ length: size }, () => new Float32Array(size).fill(val));
+  const myStones = makePlane(0);
+  const oppStones = makePlane(0);
+  const empty = makePlane(0);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const cell = room.board[y][x];
+      if (cell === botColor) myStones[y][x] = 1;
+      else if (cell === opp) oppStones[y][x] = 1;
+      else empty[y][x] = 1;
+    }
+  }
+
+  const myStamina = room.teams[botColor].stamina / MAX_STAMINA;
+  const oppStamina = room.teams[opp].stamina / MAX_STAMINA;
+  const myGenki = room.teams[botColor].isGenki ? 1.0 : 0.0;
+  const oppGenki = room.teams[opp].isGenki ? 1.0 : 0.0;
+
+  const obs = [
+    myStones,
+    oppStones,
+    empty,
+    makePlane(myStamina),
+    makePlane(oppStamina),
+    makePlane(myGenki),
+    makePlane(oppGenki)
+  ];
+
+  const h1 = conv2dRelu(obs, w['conv1.weight'], w['conv1.bias']);
+  const h2 = conv2dRelu(h1, w['conv2.weight'], w['conv2.bias']);
+
+  const C = h2.length;
+  const area = size * size;
+  const pooled = new Float32Array(C);
+  for (let c = 0; c < C; c++) {
+    let sum = 0;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) sum += h2[c][y][x];
+    }
+    pooled[c] = sum / area;
+  }
+
+  const moveLogits = new Float32Array(area);
+  const mW = w['move_conv.weight'][0];
+  const mB = w['move_conv.bias'][0];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let s = mB;
+      for (let c = 0; c < C; c++) s += h2[c][y][x] * mW[c][0][0];
+      moveLogits[y * size + x] = s;
+    }
+  }
+
+  let waitScore = w['wait_fc.bias'][0];
+  for (let c = 0; c < C; c++) waitScore += pooled[c] * w['wait_fc.weight'][0][c];
+
+  return { moveLogits, waitScore };
+}
+
+function runCardBotInference(room, botColor) {
+  if (!cardBotModel) return null;
+  const size = room.settings.boardSize;
+  const w = cardBotModel.weights;
+  const opp = botColor === 1 ? 2 : 1;
+
+  const makePlane = (val) => Array.from({ length: size }, () => new Float32Array(size).fill(val));
+  const myStones = makePlane(0);
+  const oppStones = makePlane(0);
+  const empty = makePlane(0);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const cell = room.board[y][x];
+      if (cell === botColor) myStones[y][x] = 1;
+      else if (cell === opp) oppStones[y][x] = 1;
+      else empty[y][x] = 1;
+    }
+  }
+
+  const mySum = room.hands[botColor].reduce((a, b) => a + b, 0);
+  const oppSum = room.hands[opp].reduce((a, b) => a + b, 0);
+
+  const obs = [
+    myStones,
+    oppStones,
+    empty,
+    makePlane(mySum / 9.0),
+    makePlane(oppSum / 9.0),
+    makePlane(room.remainingMoves / 3.0)
+  ];
+
+  const h1 = conv2dRelu(obs, w['conv1.weight'], w['conv1.bias']);
+  const h2 = conv2dRelu(h1, w['conv2.weight'], w['conv2.bias']);
+
+  const C = h2.length;
+  const area = size * size;
+  const pooled = new Float32Array(C);
+  for (let c = 0; c < C; c++) {
+    let sum = 0;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) sum += h2[c][y][x];
+    }
+    pooled[c] = sum / area;
+  }
+
+  const cardLogits = new Float32Array(3);
+  for (let i = 0; i < 3; i++) {
+    let s = w['card_fc.bias'][i];
+    for (let c = 0; c < C; c++) s += pooled[c] * w['card_fc.weight'][i][c];
+    cardLogits[i] = s;
+  }
+
+  const moveLogits = new Float32Array(area + 1);
+  const mW = w['move_conv.weight'][0];
+  const mB = w['move_conv.bias'][0];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let s = mB;
+      for (let c = 0; c < C; c++) s += h2[c][y][x] * mW[c][0][0];
+      moveLogits[y * size + x] = s;
+    }
+  }
+
+  let passScore = w['pass_fc.bias'][0];
+  for (let c = 0; c < C; c++) passScore += pooled[c] * w['pass_fc.weight'][0][c];
+  moveLogits[area] = passScore;
+
+  return { cardLogits, moveLogits };
+}
 
 const app = express();
 const server = http.createServer(app);
@@ -50,7 +248,7 @@ function getGroupAndLiberties(targetBoard, startX, startY) {
   return getGroupAndLibertiesGeneric(targetBoard, SIZE, startX, startY);
 }
 
-// ===== 1. リアルタイム囲碁（既存モード） =====
+// ===== 1. リアルタイム囲碁 =====
 const MAX_STAMINA = 10;
 const NORMAL_INTERVAL = 5000;
 const GENKI_INTERVAL = 4000;
@@ -72,7 +270,8 @@ function createRoomState() {
       2: { members: new Set(), stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false }
     },
     spectators: new Set(),
-    lastTick: now
+    lastTick: now,
+    botThinkAcc: 0
   };
 }
 
@@ -131,7 +330,93 @@ function getSocketTeam(room, socketId) {
   return 0;
 }
 
-// ===== 2. 普通の囲碁（オンライン対局・終局整地・一色碁ロック対応） =====
+function stepRealtimeBotAction(roomId) {
+  const room = rooms[roomId];
+  if (!room) return;
+
+  const botColor = room.teams[1].members.has(REALTIME_BOT_ID)
+    ? 1
+    : room.teams[2].members.has(REALTIME_BOT_ID)
+      ? 2
+      : 0;
+  if (botColor === 0) return;
+
+  if (room.teams[1].members.size === 0 || room.teams[2].members.size === 0) return;
+
+  const team = room.teams[botColor];
+  if (team.stamina < 1) return;
+
+  const pred = runRealtimeBotInference(room, botColor);
+  const opponent = botColor === 1 ? 2 : 1;
+  const legalMoves = [];
+
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      if (room.board[y][x] !== 0) continue;
+
+      const nextBoard = room.board.map(row => [...row]);
+      nextBoard[y][x] = botColor;
+      let capturedCount = 0;
+
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE) continue;
+        if (nextBoard[ny][nx] === opponent) {
+          const group = getGroupAndLiberties(nextBoard, nx, ny);
+          if (group.liberties === 0) {
+            for (const [sx, sy] of group.stones) {
+              nextBoard[sy][sx] = 0;
+              capturedCount++;
+            }
+          }
+        }
+      }
+
+      const myGroup = getGroupAndLiberties(nextBoard, x, y);
+      if (myGroup.liberties === 0) continue;
+
+      const nextBoardStr = JSON.stringify(nextBoard);
+      if (room.recentBoards.includes(nextBoardStr)) continue;
+
+      const idx = y * SIZE + x;
+      const score = pred ? pred.moveLogits[idx] + capturedCount * 2.0 : (capturedCount * 10 + Math.random());
+      legalMoves.push({ x, y, score, nextBoard, capturedCount });
+    }
+  }
+
+  if (legalMoves.length === 0) return;
+  legalMoves.sort((a, b) => b.score - a.score);
+  const chosen = legalMoves[0];
+
+  if (pred && team.stamina < MAX_STAMINA && pred.waitScore > chosen.score + 0.5 && Math.random() < 0.35) {
+    return;
+  }
+
+  const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
+  team.stamina -= 1;
+  team.lastPlayTime = Date.now();
+  team.isGenki = false;
+
+  room.recentBoards.push(JSON.stringify(room.board));
+  if (room.recentBoards.length > 2) room.recentBoards.shift();
+
+  room.board = chosen.nextBoard;
+  room.captures[botColor] += chosen.capturedCount;
+  room.lastMoves[botColor] = { x: chosen.x, y: chosen.y };
+  room.lastActors[botColor] = actorName;
+
+  io.to(roomId).emit('boardUpdated', {
+    board: room.board,
+    captures: room.captures,
+    lastMoves: room.lastMoves,
+    lastActors: room.lastActors,
+    teams: serializeTeams(room.teams),
+    capturedCount: chosen.capturedCount,
+    lastMoveInfo: { color: botColor, name: actorName, x: chosen.x, y: chosen.y }
+  });
+}
+
+// ===== 2. 普通の囲碁 =====
 const standardRooms = {};
 
 function getStarPoints(boardSize) {
@@ -164,14 +449,12 @@ function createStandardRoom(settings = {}) {
 
   const board = Array.from({ length: size }, () => Array(size).fill(0));
   if (handicap > 0) {
-    for (const [hx, hy] of getHandicapCoords(size, handicap)) {
-      board[hy][hx] = 1;
-    }
+    for (const [hx, hy] of getHandicapCoords(size, handicap)) board[hy][hx] = 1;
   }
 
   return {
     settings: { size, handicap, komi, ruleSet, byoyomiSec, oneColorMode },
-    oneColorLocked: false, // 1手でも打たれると一局終わるまでロック
+    oneColorLocked: false,
     board,
     captures: { 1: 0, 2: 0 },
     recentBoards: [],
@@ -179,7 +462,7 @@ function createStandardRoom(settings = {}) {
     lastMove: null,
     currentTurn: handicap > 0 ? 2 : 1,
     consecutivePasses: 0,
-    phase: 'playing', // 'playing' | 'scoring' | 'finished'
+    phase: 'playing',
     deadStones: new Set(),
     territoryMap: [],
     playerTimers: { 1: byoyomiSec, 2: byoyomiSec },
@@ -189,10 +472,7 @@ function createStandardRoom(settings = {}) {
       1: Array.from({ length: size }, () => Array(size).fill(0)),
       2: Array.from({ length: size }, () => Array(size).fill(0))
     },
-    studyMoves: {
-      1: [],
-      2: []
-    },
+    studyMoves: { 1: [], 2: [] },
     aiAnalysis: null,
     aiWorkerName: null,
     aiWorkerId: null,
@@ -224,16 +504,12 @@ function computeTerritoryAndScoreStd(room) {
   const cleanBoard = room.board.map((row, y) =>
     row.map((cell, x) => (room.deadStones.has(`${x},${y}`) ? 0 : cell))
   );
-
   const territoryMap = Array.from({ length: size }, () => Array(size).fill(0));
   const visited = Array.from({ length: size }, () => Array(size).fill(false));
 
-  let blackTerritory = 0;
-  let whiteTerritory = 0;
-  let blackStonesOnBoard = 0;
-  let whiteStonesOnBoard = 0;
-  let deadWhiteCount = 0;
-  let deadBlackCount = 0;
+  let blackTerritory = 0, whiteTerritory = 0;
+  let blackStonesOnBoard = 0, whiteStonesOnBoard = 0;
+  let deadWhiteCount = 0, deadBlackCount = 0;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -254,7 +530,6 @@ function computeTerritoryAndScoreStd(room) {
         const borders = new Set();
         const q = [[x, y]];
         visited[y][x] = true;
-
         while (q.length > 0) {
           const [cx, cy] = q.shift();
           region.push([cx, cy]);
@@ -269,7 +544,6 @@ function computeTerritoryAndScoreStd(room) {
             }
           }
         }
-
         let owner = 0;
         if (borders.size === 1) owner = borders.has(1) ? 1 : 2;
         for (const [rx, ry] of region) territoryMap[ry][rx] = owner;
@@ -283,7 +557,6 @@ function computeTerritoryAndScoreStd(room) {
   const { komi, ruleSet } = room.settings;
   const blackPrisoners = room.captures[1] + deadWhiteCount;
   const whitePrisoners = room.captures[2] + deadBlackCount;
-
   const blackTotal = ruleSet === 'japanese' ? (blackTerritory + blackPrisoners) : (blackTerritory + blackStonesOnBoard);
   const whiteTotal = ruleSet === 'japanese' ? (whiteTerritory + whitePrisoners + komi) : (whiteTerritory + whiteStonesOnBoard + komi);
 
@@ -301,12 +574,10 @@ function serializeStandardRoom(room) {
   for (const sid of room.spectators) {
     if (room.users[sid]) spectatorMembers.push({ id: sid, name: room.users[sid].name });
   }
-
   let scoringSummary = null;
   if (room.phase === 'scoring' || room.phase === 'finished') {
     scoringSummary = computeTerritoryAndScoreStd(room);
   }
-
   return {
     settings: room.settings,
     oneColorLocked: room.oneColorLocked,
@@ -348,16 +619,14 @@ function removeStdUser(room, socketId) {
   room.spectators.delete(socketId);
 }
 
-// ===== 3. ターン制カード囲碁（オンライン対人戦 + スキルカード対応） =====
+// ===== 3. ターン制カード囲碁 =====
 const cardRooms = {};
 const NEXT_CARD_MAP = { 1: 3, 2: 2, 3: 1 };
 const SKILL_POOL = ['destroy', 'agehama', 'move', 'shield', 'swap'];
 
 function drawRandomSkills(count = 2) {
   const arr = [];
-  for (let i = 0; i < count; i++) {
-    arr.push(SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)]);
-  }
+  for (let i = 0; i < count; i++) arr.push(SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)]);
   return arr;
 }
 
@@ -374,7 +643,7 @@ function createCardRoom(settings = {}) {
     recentBoards: [],
     lastMoves: { 1: null, 2: null },
     turnMoves: [],
-    shieldedStones: [], // ["x,y", ...] 次の相手ターンまで破壊・移動・交換されない守護石
+    shieldedStones: [],
     hands: { 1: [1, 2, 3], 2: [1, 2, 3] },
     skillHands: { 1: drawRandomSkills(2), 2: drawRandomSkills(2) },
     skillUsedThisTurn: false,
@@ -389,6 +658,7 @@ function createCardRoom(settings = {}) {
       2: { timeLeft: byoyomiSec, lives: byoyomiLives }
     },
     lastTick: Date.now(),
+    botThinkAcc: 0,
     users: {},
     seats: { 1: null, 2: null },
     spectators: new Set()
@@ -402,7 +672,6 @@ function serializeCardRoom(room) {
   for (const sid of room.spectators) {
     if (room.users[sid]) spectatorMembers.push({ id: sid, name: room.users[sid].name });
   }
-
   return {
     settings: room.settings,
     board: room.board,
@@ -460,7 +729,6 @@ function endCardTurnServer(roomId, wasPass = false) {
     room.consecutivePasses = 0;
   }
 
-  // 次の人のターンへ切り替える際、次の人の守護石を解除（1ターン持続）
   const nextTurn = room.currentTurn === 1 ? 2 : 1;
   room.shieldedStones = room.shieldedStones.filter(key => {
     const [sx, sy] = key.split(',').map(Number);
@@ -480,7 +748,119 @@ function endCardTurnServer(roomId, wasPass = false) {
   broadcastCardState(roomId);
 }
 
-// ===== 定期タイマー更新（リアルタイム・普通・カード囲碁） =====
+function stepCardBotAction(roomId) {
+  const room = cardRooms[roomId];
+  if (!room || room.gameOver) return;
+
+  const botColor = room.seats[1] === CARD_BOT_ID ? 1 : room.seats[2] === CARD_BOT_ID ? 2 : 0;
+  if (botColor === 0 || room.currentTurn !== botColor) return;
+
+  const boardSize = room.settings.boardSize || SIZE;
+  const pred = runCardBotInference(room, botColor);
+
+  // 1) 手数カード選択
+  if (room.selectedCardIndex === null) {
+    let bestSlot = 0;
+    if (pred) {
+      let maxVal = -Infinity;
+      for (let i = 0; i < 3; i++) {
+        if (pred.cardLogits[i] > maxVal) {
+          maxVal = pred.cardLogits[i];
+          bestSlot = i;
+        }
+      }
+    } else {
+      let maxCard = -1;
+      for (let i = 0; i < 3; i++) {
+        if (room.hands[botColor][i] > maxCard) {
+          maxCard = room.hands[botColor][i];
+          bestSlot = i;
+        }
+      }
+    }
+
+    const cardValue = room.hands[botColor][bestSlot];
+    room.selectedCardIndex = bestSlot;
+    room.remainingMoves = cardValue;
+    room.hands[botColor][bestSlot] = NEXT_CARD_MAP[cardValue];
+    broadcastCardState(roomId, 'cardSound', { type: 'beep' });
+    return;
+  }
+
+  // 2) 合法手の評価と着手
+  const opponent = botColor === 1 ? 2 : 1;
+  const legalMoves = [];
+
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (room.board[y][x] !== 0) continue;
+
+      const nextBoard = room.board.map(r => [...r]);
+      nextBoard[y][x] = botColor;
+      let capturedCount = 0;
+
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
+        if (nextBoard[ny][nx] === opponent) {
+          const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
+          if (group.liberties === 0) {
+            for (const [sx, sy] of group.stones) {
+              nextBoard[sy][sx] = 0;
+              capturedCount++;
+            }
+          }
+        }
+      }
+
+      const myGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y);
+      if (myGroup.liberties === 0) continue;
+
+      const nextBoardStr = JSON.stringify(nextBoard);
+      if (room.recentBoards.includes(nextBoardStr)) continue;
+
+      const idx = y * boardSize + x;
+      const score = pred ? pred.moveLogits[idx] + capturedCount * 2.0 : (capturedCount * 10 + Math.random());
+      legalMoves.push({ x, y, score, nextBoard, capturedCount });
+    }
+  }
+
+  const passIdx = boardSize * boardSize;
+  const passScore = pred ? pred.moveLogits[passIdx] : -999;
+
+  if (legalMoves.length === 0 || (pred && passScore > Math.max(...legalMoves.map(m => m.score)) && room.turnMoves.length === 0)) {
+    io.to(`card_${roomId}`).emit('cardToast', '🤖 CPUボットがパスしました');
+    endCardTurnServer(roomId, true);
+    return;
+  }
+
+  legalMoves.sort((a, b) => b.score - a.score);
+  const chosen = legalMoves[0];
+
+  room.recentBoards.push(JSON.stringify(room.board));
+  if (room.recentBoards.length > 2) room.recentBoards.shift();
+
+  room.board = chosen.nextBoard;
+  room.captures[botColor] += chosen.capturedCount;
+  room.lastMoves[botColor] = { x: chosen.x, y: chosen.y };
+  room.turnMoves.push({ x: chosen.x, y: chosen.y });
+  room.remainingMoves -= 1;
+
+  if (room.settings.byoyomiSec > 0) {
+    room.playerTimers[botColor].timeLeft = room.settings.byoyomiSec;
+  }
+  room.lastTick = Date.now();
+
+  io.to(`card_${roomId}`).emit('cardSound', { type: 'stone', isCapture: chosen.capturedCount > 0 });
+
+  if (room.remainingMoves <= 0) {
+    endCardTurnServer(roomId, false);
+  } else {
+    broadcastCardState(roomId);
+  }
+}
+
+// ===== 定期タイマー更新 =====
 setInterval(() => {
   const now = Date.now();
 
@@ -495,7 +875,6 @@ setInterval(() => {
     for (const tId of [1, 2]) {
       const t = room.teams[tId];
       t.isGenki = (now - t.lastPlayTime) >= GENKI_THRESHOLD;
-
       if (t.stamina < MAX_STAMINA) {
         const interval = t.isGenki ? GENKI_INTERVAL : NORMAL_INTERVAL;
         t.chargeProgress += dt;
@@ -509,13 +888,21 @@ setInterval(() => {
       }
     }
 
+    if (room.teams[1].members.has(REALTIME_BOT_ID) || room.teams[2].members.has(REALTIME_BOT_ID)) {
+      room.botThinkAcc = (room.botThinkAcc || 0) + 100;
+      if (room.botThinkAcc >= 800) {
+        room.botThinkAcc = 0;
+        stepRealtimeBotAction(roomId);
+      }
+    }
+
     io.to(roomId).emit('syncState', {
       teams: serializeTeams(room.teams),
       captures: room.captures
     });
   }
 
-  // 2. 普通の囲碁（オンライン秒読み）
+  // 2. 普通の囲碁
   for (const roomId in standardRooms) {
     const room = standardRooms[roomId];
     const dt = (now - room.lastTick) / 1000;
@@ -544,9 +931,20 @@ setInterval(() => {
     }
   }
 
-  // 3. ターン制カード囲碁（オンライン秒読み）
+  // 3. ターン制カード囲碁
   for (const roomId in cardRooms) {
     const room = cardRooms[roomId];
+    const isBotTurn = (room.seats[1] === CARD_BOT_ID && room.currentTurn === 1) ||
+                      (room.seats[2] === CARD_BOT_ID && room.currentTurn === 2);
+    if (!room.gameOver && isBotTurn) {
+      room.botThinkAcc = (room.botThinkAcc || 0) + 100;
+      if (room.botThinkAcc >= 700) {
+        room.botThinkAcc = 0;
+        stepCardBotAction(roomId);
+      }
+      continue;
+    }
+
     const dt = (now - room.lastTick) / 1000;
     room.lastTick = now;
 
@@ -622,6 +1020,42 @@ io.on('connection', (socket) => {
       }
     });
     broadcastRoomStatus(roomId);
+  });
+
+  socket.on('toggleBot', () => {
+    const roomId = socket.roomId;
+    const room = rooms[roomId];
+    if (!room) return;
+
+    const inBlack = room.teams[1].members.has(REALTIME_BOT_ID);
+    const inWhite = room.teams[2].members.has(REALTIME_BOT_ID);
+
+    if (inBlack || inWhite) {
+      room.teams[1].members.delete(REALTIME_BOT_ID);
+      room.teams[2].members.delete(REALTIME_BOT_ID);
+      delete room.users[REALTIME_BOT_ID];
+      broadcastRoomStatus(roomId);
+      io.to(roomId).emit('errorMsg', '🤖 CPUボットを解除しました');
+      return;
+    }
+
+    const myColor = getSocketTeam(room, socket.id);
+    const targetTeam = myColor === 1 ? 2 : myColor === 2 ? 1 : (room.teams[1].members.size <= room.teams[2].members.size ? 1 : 2);
+
+    const wasReady = room.teams[1].members.size > 0 && room.teams[2].members.size > 0;
+    room.users[REALTIME_BOT_ID] = { name: '🤖 CPUボット', role: targetTeam };
+    room.teams[targetTeam].members.add(REALTIME_BOT_ID);
+
+    const isReadyNow = room.teams[1].members.size > 0 && room.teams[2].members.size > 0;
+    if (!wasReady && isReadyNow) {
+      const now = Date.now();
+      room.lastTick = now;
+      room.teams[1].lastPlayTime = now;
+      room.teams[2].lastPlayTime = now;
+    }
+
+    broadcastRoomStatus(roomId);
+    io.to(roomId).emit('errorMsg', `🤖 ${targetTeam === 1 ? '黒' : '白'}チームにCPUボットを追加しました`);
   });
 
   socket.on('updateName', (newName) => {
@@ -773,39 +1207,27 @@ io.on('connection', (socket) => {
     });
   });
 
-  // ===== 2. 普通の囲碁（オンライン対局・一色碁ロック対応） =====
+  // ===== 2. 普通の囲碁 =====
   socket.on('stdJoinRoom', ({ roomId, playerName, preferredRole = 'auto', settings = {} }) => {
     if (!roomId) return;
     socket.join(`std_${roomId}`);
     socket.stdRoomId = roomId;
-
-    if (!standardRooms[roomId]) {
-      standardRooms[roomId] = createStandardRoom(settings);
-    }
+    if (!standardRooms[roomId]) standardRooms[roomId] = createStandardRoom(settings);
     const room = standardRooms[roomId];
     removeStdUser(room, socket.id);
 
     const cleanName = sanitizeName(playerName, Object.keys(room.users).length + 1);
     let assignedRole = 0;
-
-    if (preferredRole === 1 && !room.seats[1]) {
-      room.seats[1] = socket.id;
-      assignedRole = 1;
-    } else if (preferredRole === 2 && !room.seats[2]) {
-      room.seats[2] = socket.id;
-      assignedRole = 2;
-    } else if (preferredRole === 'auto') {
+    if (preferredRole === 1 && !room.seats[1]) { room.seats[1] = socket.id; assignedRole = 1; }
+    else if (preferredRole === 2 && !room.seats[2]) { room.seats[2] = socket.id; assignedRole = 2; }
+    else if (preferredRole === 'auto') {
       if (!room.seats[1]) { room.seats[1] = socket.id; assignedRole = 1; }
       else if (!room.seats[2]) { room.seats[2] = socket.id; assignedRole = 2; }
       else { room.spectators.add(socket.id); assignedRole = 0; }
-    } else {
-      room.spectators.add(socket.id);
-      assignedRole = 0;
-    }
+    } else { room.spectators.add(socket.id); assignedRole = 0; }
 
     room.users[socket.id] = { name: cleanName, role: assignedRole };
     room.lastTick = Date.now();
-
     socket.emit('stdAssigned', { role: assignedRole, myName: cleanName });
     broadcastStdState(roomId);
   });
@@ -814,21 +1236,17 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || ![0, 1, 2].includes(targetRole)) return;
-
     if ((targetRole === 1 && room.seats[1] && room.seats[1] !== socket.id) ||
         (targetRole === 2 && room.seats[2] && room.seats[2] !== socket.id)) {
       socket.emit('stdError', 'その席はすでに他のプレイヤーが座っています');
       return;
     }
-
     removeStdUser(room, socket.id);
     if (targetRole === 1) room.seats[1] = socket.id;
     else if (targetRole === 2) room.seats[2] = socket.id;
     else room.spectators.add(socket.id);
-
     if (room.users[socket.id]) room.users[socket.id].role = targetRole;
     room.lastTick = Date.now();
-
     socket.emit('stdAssigned', { role: targetRole, myName: room.users[socket.id]?.name || 'プレイヤー' });
     broadcastStdState(roomId);
   });
@@ -838,10 +1256,7 @@ io.on('connection', (socket) => {
     const room = standardRooms[roomId];
     if (!room) return;
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) {
-      socket.emit('stdError', '観戦者は一色碁設定を変更できません');
-      return;
-    }
+    if (myColor === 0) { socket.emit('stdError', '観戦者は一色碁設定を変更できません'); return; }
     if (room.oneColorLocked && room.phase !== 'finished') {
       socket.emit('stdError', '対局開始後は一局終わるまで一色碁の設定を変更できません');
       return;
@@ -854,24 +1269,10 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'playing') return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0 || myColor !== room.currentTurn) {
-      socket.emit('stdError', 'あなたの手番ではありません');
-      return;
-    }
+    if (myColor === 0 || myColor !== room.currentTurn) { socket.emit('stdError', 'あなたの手番ではありません'); return; }
 
     const size = room.settings.size;
-    if (arguments[0] && arguments[0].pass) {
-      room.consecutivePasses = (room.consecutivePasses || 0) + 1;
-      room.currentTurn = botColor === 1 ? 2 : 1;
-      if (room.settings.byoyomiSec > 0) {
-        room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
-      }
-      room.lastTick = Date.now();
-      broadcastStdState(targetRoomId, 'stdToast', 'KataGoボットがパスしました');
-      return;
-    }
     if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] !== 0) return;
 
     const nextBoard = room.board.map(r => [...r]);
@@ -885,22 +1286,16 @@ io.on('connection', (socket) => {
       if (nextBoard[ny][nx] === opponent) {
         const group = getGroupAndLibertiesGeneric(nextBoard, size, nx, ny);
         if (group.liberties === 0) {
-          for (const [sx, sy] of group.stones) {
-            nextBoard[sy][sx] = 0;
-            capturedCount++;
-          }
+          for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedCount++; }
         }
       }
     }
 
-    const myGroup = getGroupAndLibertiesGeneric(nextBoard, size, x, y);
-    if (myGroup.liberties === 0) {
+    if (getGroupAndLibertiesGeneric(nextBoard, size, x, y).liberties === 0) {
       socket.emit('stdError', '自殺手のため打てません');
       return;
     }
-
-    const nextBoardStr = JSON.stringify(nextBoard);
-    if (room.recentBoards.includes(nextBoardStr)) {
+    if (room.recentBoards.includes(JSON.stringify(nextBoard))) {
       socket.emit('stdError', 'コウのためすぐには取り返せません');
       return;
     }
@@ -913,7 +1308,6 @@ io.on('connection', (socket) => {
       currentTurn: room.currentTurn,
       consecutivePasses: room.consecutivePasses
     });
-
     room.recentBoards.push(JSON.stringify(room.board));
     if (room.recentBoards.length > 2) room.recentBoards.shift();
 
@@ -921,17 +1315,12 @@ io.on('connection', (socket) => {
     room.captures[myColor] += capturedCount;
     room.lastMove = { x, y, color: myColor };
     room.consecutivePasses = 0;
-    room.oneColorLocked = true; // 1手でも打たれたら一局終わるまで一色碁チェックを固定
-
+    room.oneColorLocked = true;
     room.currentTurn = opponent;
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
     room.lastTick = Date.now();
-
     broadcastStdState(roomId, 'stdSound', { type: 'stone', isCapture: capturedCount > 0 });
   });
-
 
   socket.on('stdPlayStudyMove', ({ side, x, y, color }) => {
     const roomId = socket.stdRoomId;
@@ -940,16 +1329,11 @@ io.on('connection', (socket) => {
     const targetSide = side === 2 ? 2 : 1;
     const size = room.settings.size;
     if (x < 0 || x >= size || y < 0 || y >= size) return;
-
     const sBoard = room.studyBoards[targetSide];
     if (!sBoard || !sBoard[y] || sBoard[y][x] !== 0) return;
-
     const moves = room.studyMoves[targetSide];
     const lastMove = moves[moves.length - 1];
-    const stoneColor = (color === 1 || color === 2)
-      ? color
-      : (lastMove ? (lastMove.color === 1 ? 2 : 1) : room.currentTurn);
-
+    const stoneColor = (color === 1 || color === 2) ? color : (lastMove ? (lastMove.color === 1 ? 2 : 1) : room.currentTurn);
     sBoard[y][x] = stoneColor;
     moves.push({ x, y, color: stoneColor });
     broadcastStdState(roomId);
@@ -979,25 +1363,17 @@ io.on('connection', (socket) => {
     broadcastStdState(roomId);
   });
 
-
-  // ===== 2b. 外部AIワーカー（ローカルKataGo解析の中継） =====
   socket.on('stdAiWorkerJoin', ({ roomId, workerName = 'KataGo AI' }) => {
     if (!roomId) return;
     socket.join(`std_${roomId}`);
     socket.stdAiRoomId = roomId;
-    if (!standardRooms[roomId]) {
-      standardRooms[roomId] = createStandardRoom({});
-    }
+    if (!standardRooms[roomId]) standardRooms[roomId] = createStandardRoom({});
     const room = standardRooms[roomId];
     room.aiWorkerId = socket.id;
     room.aiWorkerName = String(workerName || 'KataGo AI').slice(0, 24);
     broadcastStdState(roomId, 'stdToast', `AI解析ワーカー「${room.aiWorkerName}」が接続しました`);
     socket.emit('stdAiRequestAnalysis', {
-      roomId,
-      size: room.settings.size,
-      board: room.board,
-      komi: room.settings.komi,
-      currentTurn: room.currentTurn
+      roomId, size: room.settings.size, board: room.board, komi: room.settings.komi, currentTurn: room.currentTurn
     });
   });
 
@@ -1032,7 +1408,6 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'playing') return;
     const botColor = color === 1 ? 1 : 2;
     if (room.currentTurn !== botColor) return;
-
     const size = room.settings.size;
     if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] !== 0) return;
 
@@ -1040,51 +1415,29 @@ io.on('connection', (socket) => {
     nextBoard[y][x] = botColor;
     const opponent = botColor === 1 ? 2 : 1;
     let capturedCount = 0;
-
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
       if (nextBoard[ny][nx] === opponent) {
         const group = getGroupAndLibertiesGeneric(nextBoard, size, nx, ny);
         if (group.liberties === 0) {
-          for (const [sx, sy] of group.stones) {
-            nextBoard[sy][sx] = 0;
-            capturedCount++;
-          }
+          for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedCount++; }
         }
       }
     }
+    if (getGroupAndLibertiesGeneric(nextBoard, size, x, y).liberties === 0) return;
+    if (room.recentBoards.includes(JSON.stringify(nextBoard))) return;
 
-    const myGroup = getGroupAndLibertiesGeneric(nextBoard, size, x, y);
-    if (myGroup.liberties === 0) return;
-
-    const nextBoardStr = JSON.stringify(nextBoard);
-    if (room.recentBoards.includes(nextBoardStr)) return;
-
-    if (Array.isArray(room.history)) {
-      room.history.push({
-        board: room.board.map(r => [...r]),
-        captures: { ...room.captures },
-        recentBoards: [...room.recentBoards],
-        lastMove: room.lastMove ? { ...room.lastMove } : null,
-        currentTurn: room.currentTurn,
-        consecutivePasses: room.consecutivePasses
-      });
-    }
     room.recentBoards.push(JSON.stringify(room.board));
     if (room.recentBoards.length > 2) room.recentBoards.shift();
-
     room.board = nextBoard;
     room.captures[botColor] += capturedCount;
     room.lastMove = { x, y, color: botColor };
     room.consecutivePasses = 0;
     room.oneColorLocked = true;
     room.currentTurn = opponent;
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
     room.lastTick = Date.now();
-
     io.to(`std_${targetRoomId}`).emit('stdSound', { type: 'stone', isCapture: capturedCount > 0 });
     broadcastStdState(targetRoomId);
   });
@@ -1093,10 +1446,8 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'playing') return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
     if (myColor === 0 || myColor !== room.currentTurn) return;
-
     room.moveHistory.push({
       board: room.board.map(r => [...r]),
       captures: { ...room.captures },
@@ -1105,34 +1456,26 @@ io.on('connection', (socket) => {
       currentTurn: room.currentTurn,
       consecutivePasses: room.consecutivePasses
     });
-
     room.consecutivePasses++;
     room.oneColorLocked = true;
-    const passer = myColor === 1 ? '黒' : '白';
-
     if (room.consecutivePasses >= 2) {
       room.phase = 'scoring';
       autoDetectDeadStonesStd(room);
       broadcastStdState(roomId, 'stdToast', '双方パスにより終局整地モードに入りました');
       return;
     }
-
     room.currentTurn = myColor === 1 ? 2 : 1;
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
     room.lastTick = Date.now();
-    broadcastStdState(roomId, 'stdToast', `${passer}がパスしました`);
+    broadcastStdState(roomId, 'stdToast', `${myColor === 1 ? '黒' : '白'}がパスしました`);
   });
 
   socket.on('stdUndo', () => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'playing' || room.moveHistory.length === 0) return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
     if (myColor === 0) return;
-
     const snap = room.moveHistory.pop();
     room.board = snap.board;
     room.captures = snap.captures;
@@ -1140,9 +1483,7 @@ io.on('connection', (socket) => {
     room.lastMove = snap.lastMove;
     room.currentTurn = snap.currentTurn;
     room.consecutivePasses = snap.consecutivePasses;
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[room.currentTurn] = room.settings.byoyomiSec;
     room.lastTick = Date.now();
     broadcastStdState(roomId, 'stdToast', '1手戻しました');
   });
@@ -1151,9 +1492,7 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'playing') return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) return;
-
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) return;
     room.phase = 'scoring';
     autoDetectDeadStonesStd(room);
     broadcastStdState(roomId, 'stdToast', '終局整地モードに入りました');
@@ -1163,12 +1502,9 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'scoring') return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) return;
-
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) return;
     const size = room.settings.size;
     if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] === 0) return;
-
     const g = getGroupAndLibertiesGeneric(room.board, size, x, y);
     const isCurrentlyDead = room.deadStones.has(`${x},${y}`);
     for (const [sx, sy] of g.stones) {
@@ -1182,9 +1518,7 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'scoring') return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) return;
-
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) return;
     room.phase = 'playing';
     room.consecutivePasses = 0;
     room.deadStones.clear();
@@ -1197,17 +1531,14 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room || room.phase !== 'scoring') return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) return;
-
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) return;
     const res = computeTerritoryAndScoreStd(room);
     room.phase = 'finished';
-    room.oneColorLocked = false; // 一局終了したのでロック解除
+    room.oneColorLocked = false;
     const diff = Math.abs(res.blackTotal - res.whiteTotal);
     let title = '終局結果：持碁（引き分け）';
     if (res.blackTotal > res.whiteTotal) title = `終局結果：黒の ${diff}目 勝ち！`;
     else if (res.whiteTotal > res.blackTotal) title = `終局結果：白の ${diff}目 勝ち！`;
-
     room.resultData = {
       title,
       reason: `黒合計: ${res.blackTotal}目  /  白合計: ${res.whiteTotal}目（コミ ${res.komi}目）\nルール: ${res.ruleSet === 'japanese' ? '日本ルール（地＋アゲハマ）' : '中国ルール（地＋盤上石）'}`
@@ -1221,15 +1552,11 @@ io.on('connection', (socket) => {
     if (!room || room.phase !== 'playing') return;
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
     if (myColor === 0) return;
-
     const loser = myColor === 1 ? '黒' : '白';
     const winner = myColor === 1 ? '白' : '黒';
     room.phase = 'finished';
-    room.oneColorLocked = false; // 一局終了したのでロック解除
-    room.resultData = {
-      title: `${winner}の中押し勝ち！`,
-      reason: `${loser}が投了しました。`
-    };
+    room.oneColorLocked = false;
+    room.resultData = { title: `${winner}の中押し勝ち！`, reason: `${loser}が投了しました。` };
     broadcastStdState(roomId);
   });
 
@@ -1237,16 +1564,13 @@ io.on('connection', (socket) => {
     const roomId = socket.stdRoomId;
     const room = standardRooms[roomId];
     if (!room) return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) {
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) {
       socket.emit('stdError', '観戦者は新規対局を開始できません');
       return;
     }
-
     const oldSeats = { ...room.seats };
     const oldSpectators = new Set(room.spectators);
     const oldUsers = { ...room.users };
-
     standardRooms[roomId] = createStandardRoom(newSettings || room.settings);
     standardRooms[roomId].seats = oldSeats;
     standardRooms[roomId].spectators = oldSpectators;
@@ -1254,62 +1578,73 @@ io.on('connection', (socket) => {
     broadcastStdState(roomId, 'stdToast', '新しい対局を開始しました');
   });
 
-  // ===== 3. ターン制カード囲碁（オンライン対人戦 + スキルカード） =====
+  // ===== 3. ターン制カード囲碁 =====
   socket.on('cardJoinRoom', ({ roomId, playerName, preferredRole = 'auto', settings = {} }) => {
     if (!roomId) return;
     socket.join(`card_${roomId}`);
     socket.cardRoomId = roomId;
-
-    if (!cardRooms[roomId]) {
-      cardRooms[roomId] = createCardRoom(settings);
-    }
+    if (!cardRooms[roomId]) cardRooms[roomId] = createCardRoom(settings);
     const room = cardRooms[roomId];
     removeCardUser(room, socket.id);
 
     const cleanName = sanitizeName(playerName, Object.keys(room.users).length + 1);
     let assignedRole = 0;
-
-    if (preferredRole === 1 && !room.seats[1]) {
-      room.seats[1] = socket.id;
-      assignedRole = 1;
-    } else if (preferredRole === 2 && !room.seats[2]) {
-      room.seats[2] = socket.id;
-      assignedRole = 2;
-    } else if (preferredRole === 'auto') {
+    if (preferredRole === 1 && !room.seats[1]) { room.seats[1] = socket.id; assignedRole = 1; }
+    else if (preferredRole === 2 && !room.seats[2]) { room.seats[2] = socket.id; assignedRole = 2; }
+    else if (preferredRole === 'auto') {
       if (!room.seats[1]) { room.seats[1] = socket.id; assignedRole = 1; }
       else if (!room.seats[2]) { room.seats[2] = socket.id; assignedRole = 2; }
       else { room.spectators.add(socket.id); assignedRole = 0; }
-    } else {
-      room.spectators.add(socket.id);
-      assignedRole = 0;
-    }
+    } else { room.spectators.add(socket.id); assignedRole = 0; }
 
     room.users[socket.id] = { name: cleanName, role: assignedRole };
     room.lastTick = Date.now();
-
     socket.emit('cardAssigned', { role: assignedRole, myName: cleanName });
     broadcastCardState(roomId);
+  });
+
+  socket.on('cardToggleBot', () => {
+    const roomId = socket.cardRoomId;
+    const room = cardRooms[roomId];
+    if (!room) return;
+
+    if (room.seats[1] === CARD_BOT_ID || room.seats[2] === CARD_BOT_ID) {
+      if (room.seats[1] === CARD_BOT_ID) room.seats[1] = null;
+      if (room.seats[2] === CARD_BOT_ID) room.seats[2] = null;
+      delete room.users[CARD_BOT_ID];
+      broadcastCardState(roomId, 'cardToast', '🤖 CPUボットを解除しました');
+      return;
+    }
+
+    let botSeat = 0;
+    if (!room.seats[2]) botSeat = 2;
+    else if (!room.seats[1]) botSeat = 1;
+    else {
+      socket.emit('cardError', '空いている席がありません');
+      return;
+    }
+
+    room.seats[botSeat] = CARD_BOT_ID;
+    room.users[CARD_BOT_ID] = { name: '🤖 CPUボット', role: botSeat };
+    room.lastTick = Date.now();
+    broadcastCardState(roomId, 'cardToast', `🤖 ${botSeat === 1 ? '黒' : '白'}番にCPUボットを追加しました`);
   });
 
   socket.on('cardSwitchRole', (targetRole) => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room || ![0, 1, 2].includes(targetRole)) return;
-
     if ((targetRole === 1 && room.seats[1] && room.seats[1] !== socket.id) ||
         (targetRole === 2 && room.seats[2] && room.seats[2] !== socket.id)) {
       socket.emit('cardError', 'その席はすでに他のプレイヤーが座っています');
       return;
     }
-
     removeCardUser(room, socket.id);
     if (targetRole === 1) room.seats[1] = socket.id;
     else if (targetRole === 2) room.seats[2] = socket.id;
     else room.spectators.add(socket.id);
-
     if (room.users[socket.id]) room.users[socket.id].role = targetRole;
     room.lastTick = Date.now();
-
     socket.emit('cardAssigned', { role: targetRole, myName: room.users[socket.id]?.name || 'プレイヤー' });
     broadcastCardState(roomId);
   });
@@ -1318,19 +1653,13 @@ io.on('connection', (socket) => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room || room.gameOver) return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0 || myColor !== room.currentTurn) {
-      socket.emit('cardError', 'あなたの手番ではありません');
-      return;
-    }
+    if (myColor === 0 || myColor !== room.currentTurn) { socket.emit('cardError', 'あなたの手番ではありません'); return; }
     if (room.selectedCardIndex !== null || ![0, 1, 2].includes(slotIndex)) return;
-
     const cardValue = room.hands[myColor][slotIndex];
     room.selectedCardIndex = slotIndex;
     room.remainingMoves = cardValue;
     room.hands[myColor][slotIndex] = NEXT_CARD_MAP[cardValue];
-
     broadcastCardState(roomId, 'cardSound', { type: 'beep' });
   });
 
@@ -1338,16 +1667,9 @@ io.on('connection', (socket) => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room || room.gameOver) return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0 || myColor !== room.currentTurn) {
-      socket.emit('cardError', 'あなたの手番ではありません');
-      return;
-    }
-    if (room.selectedCardIndex === null || room.remainingMoves <= 0) {
-      socket.emit('cardError', '先に手数カード（1・2・3）を選んでください');
-      return;
-    }
+    if (myColor === 0 || myColor !== room.currentTurn) { socket.emit('cardError', 'あなたの手番ではありません'); return; }
+    if (room.selectedCardIndex === null || room.remainingMoves <= 0) { socket.emit('cardError', '先に手数カード（1・2・3）を選んでください'); return; }
     const boardSize = room.settings.boardSize || SIZE;
     if (x < 0 || x >= boardSize || y < 0 || y >= boardSize || room.board[y][x] !== 0) return;
 
@@ -1355,79 +1677,42 @@ io.on('connection', (socket) => {
     nextBoard[y][x] = myColor;
     const opponent = myColor === 1 ? 2 : 1;
     let capturedCount = 0;
-
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
       if (nextBoard[ny][nx] === opponent) {
         const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
         if (group.liberties === 0) {
-          for (const [sx, sy] of group.stones) {
-            nextBoard[sy][sx] = 0;
-            capturedCount++;
-          }
+          for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedCount++; }
         }
       }
     }
-
-    const myGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y);
-    if (myGroup.liberties === 0) {
-      socket.emit('cardError', '自殺手のため打てません');
-      return;
-    }
-
-    const nextBoardStr = JSON.stringify(nextBoard);
-    if (room.recentBoards.includes(nextBoardStr)) {
-      socket.emit('cardError', 'コウのためすぐには取り返せません');
-      return;
-    }
+    if (getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y).liberties === 0) { socket.emit('cardError', '自殺手のため打てません'); return; }
+    if (room.recentBoards.includes(JSON.stringify(nextBoard))) { socket.emit('cardError', 'コウのためすぐには取り返せません'); return; }
 
     room.recentBoards.push(JSON.stringify(room.board));
     if (room.recentBoards.length > 2) room.recentBoards.shift();
-
     room.board = nextBoard;
     room.captures[myColor] += capturedCount;
     room.lastMoves[myColor] = { x, y };
     room.turnMoves.push({ x, y });
     room.remainingMoves -= 1;
-
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[myColor].timeLeft = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[myColor].timeLeft = room.settings.byoyomiSec;
     room.lastTick = Date.now();
-
     io.to(`card_${roomId}`).emit('cardSound', { type: 'stone', isCapture: capturedCount > 0 });
-
-    if (room.remainingMoves <= 0) {
-      endCardTurnServer(roomId, false);
-    } else {
-      broadcastCardState(roomId);
-    }
+    if (room.remainingMoves <= 0) endCardTurnServer(roomId, false);
+    else broadcastCardState(roomId);
   });
 
-  // スキルカード使用（1手分消費、1ターン1回まで）
   socket.on('cardUseSkill', ({ skillSlot, target }) => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room || room.gameOver) return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0 || myColor !== room.currentTurn) {
-      socket.emit('cardError', 'あなたの手番ではありません');
-      return;
-    }
-    if (room.selectedCardIndex === null || room.remainingMoves <= 0) {
-      socket.emit('cardError', '先に手数カード（1・2・3）を選んで残り手数を確保してください');
-      return;
-    }
-    if (room.settings?.noSkillCards) {
-      socket.emit('cardError', 'スキルカードなし設定のため使用できません');
-      return;
-    }
-    if (room.skillUsedThisTurn) {
-      socket.emit('cardError', 'スキルカードは1ターンに1回まで使用できます');
-      return;
-    }
+    if (myColor === 0 || myColor !== room.currentTurn) { socket.emit('cardError', 'あなたの手番ではありません'); return; }
+    if (room.selectedCardIndex === null || room.remainingMoves <= 0) { socket.emit('cardError', '先に手数カード（1・2・3）を選んで残り手数を確保してください'); return; }
+    if (room.settings?.noSkillCards) { socket.emit('cardError', 'スキルカードなし設定のため使用できません'); return; }
+    if (room.skillUsedThisTurn) { socket.emit('cardError', 'スキルカードは1ターンに1回まで使用できます'); return; }
 
     const skillId = room.skillHands[myColor][skillSlot];
     if (!skillId) return;
@@ -1438,27 +1723,15 @@ io.on('connection', (socket) => {
     if (skillId === 'destroy') {
       const { x, y } = target || {};
       if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
-      if (room.board[y][x] !== opponent) {
-        socket.emit('cardError', '相手の石を選んでください');
-        return;
-      }
-      if (room.shieldedStones.includes(`${x},${y}`)) {
-        socket.emit('cardError', 'その石は守護されており破壊できません！');
-        return;
-      }
+      if (room.board[y][x] !== opponent) { socket.emit('cardError', '相手の石を選んでください'); return; }
+      if (room.shieldedStones.includes(`${x},${y}`)) { socket.emit('cardError', 'その石は守護されており破壊できません！'); return; }
       room.board[y][x] = 0;
       skillLog = '💥【石破壊】相手の石を1つ破壊しました！';
     } else if (skillId === 'agehama') {
       const { x, y } = target || {};
       if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
-      if (room.captures[myColor] < 1) {
-        socket.emit('cardError', 'アゲハマが1個以上必要です');
-        return;
-      }
-      if (room.board[y][x] !== 0) {
-        socket.emit('cardError', '空点を選んでください');
-        return;
-      }
+      if (room.captures[myColor] < 1) { socket.emit('cardError', 'アゲハマが1個以上必要です'); return; }
+      if (room.board[y][x] !== 0) { socket.emit('cardError', '空点を選んでください'); return; }
       const nextBoard = room.board.map(r => [...r]);
       nextBoard[y][x] = opponent;
       let capturedOwnCount = 0;
@@ -1468,22 +1741,16 @@ io.on('connection', (socket) => {
         if (nextBoard[ny][nx] === myColor) {
           const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
           if (group.liberties === 0) {
-            for (const [sx, sy] of group.stones) {
-              nextBoard[sy][sx] = 0;
-              capturedOwnCount++;
-            }
+            for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedOwnCount++; }
           }
         }
       }
-      const oppGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y);
-      if (capturedOwnCount === 0 && oppGroup.liberties === 0) {
+      if (capturedOwnCount === 0 && getGroupAndLibertiesGeneric(nextBoard, boardSize, x, y).liberties === 0) {
         socket.emit('cardError', '呼吸点がないためそこには打てません');
         return;
       }
       room.captures[myColor] -= 1;
-      if (capturedOwnCount > 0) {
-        room.captures[opponent] = (room.captures[opponent] || 0) + capturedOwnCount;
-      }
+      if (capturedOwnCount > 0) room.captures[opponent] = (room.captures[opponent] || 0) + capturedOwnCount;
       room.board = nextBoard;
       room.lastMoves[opponent] = { x, y };
       room.turnMoves.push({ x, y });
@@ -1491,20 +1758,10 @@ io.on('connection', (socket) => {
     } else if (skillId === 'move') {
       const { from, to } = target || {};
       if (!from || !to) return;
-      if (from.x < 0 || from.x >= boardSize || from.y < 0 || from.y >= boardSize) return;
-      if (to.x < 0 || to.x >= boardSize || to.y < 0 || to.y >= boardSize) return;
-      if (room.board[from.y][from.x] !== myColor) {
-        socket.emit('cardError', '移動させる自分の石を選んでください');
-        return;
-      }
-      if (room.board[to.y][to.x] !== 0) {
-        socket.emit('cardError', '移動先は空点を選んでください');
-        return;
-      }
+      if (room.board[from.y]?.[from.x] !== myColor || room.board[to.y]?.[to.x] !== 0) return;
       const nextBoard = room.board.map(r => [...r]);
       nextBoard[from.y][from.x] = 0;
       nextBoard[to.y][to.x] = myColor;
-
       let capturedCount = 0;
       for (const [dx, dy] of DIRS) {
         const nx = to.x + dx, ny = to.y + dy;
@@ -1512,15 +1769,11 @@ io.on('connection', (socket) => {
         if (nextBoard[ny][nx] === opponent) {
           const group = getGroupAndLibertiesGeneric(nextBoard, boardSize, nx, ny);
           if (group.liberties === 0) {
-            for (const [sx, sy] of group.stones) {
-              nextBoard[sy][sx] = 0;
-              capturedCount++;
-            }
+            for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedCount++; }
           }
         }
       }
-      const myGroup = getGroupAndLibertiesGeneric(nextBoard, boardSize, to.x, to.y);
-      if (myGroup.liberties === 0) {
+      if (getGroupAndLibertiesGeneric(nextBoard, boardSize, to.x, to.y).liberties === 0) {
         socket.emit('cardError', '移動先が自殺手になるため移動できません');
         return;
       }
@@ -1531,34 +1784,18 @@ io.on('connection', (socket) => {
       skillLog = '🍃【石移動】自分の石を別の場所へ移動しました！';
     } else if (skillId === 'shield') {
       const { x, y } = target || {};
-      if (x === undefined || y === undefined || x < 0 || x >= boardSize || y < 0 || y >= boardSize) return;
-      if (room.board[y][x] !== myColor) {
-        socket.emit('cardError', '守護する自分の石を選んでください');
-        return;
-      }
+      if (room.board[y]?.[x] !== myColor) { socket.emit('cardError', '守護する自分の石を選んでください'); return; }
       const key = `${x},${y}`;
-      if (!room.shieldedStones.includes(key)) {
-        room.shieldedStones.push(key);
-      }
+      if (!room.shieldedStones.includes(key)) room.shieldedStones.push(key);
       skillLog = '🛡️【守護結界】自分の石を次の相手ターンまでカード効果から守ります！';
     } else if (skillId === 'swap') {
       const { own, opp } = target || {};
       if (!own || !opp) return;
-      if (own.x < 0 || own.x >= boardSize || own.y < 0 || own.y >= boardSize) return;
-      if (opp.x < 0 || opp.x >= boardSize || opp.y < 0 || opp.y >= boardSize) return;
-      if (room.board[own.y]?.[own.x] !== myColor || room.board[opp.y]?.[opp.x] !== opponent) {
-        socket.emit('cardError', '自分の石と相手の石を1つずつ選んでください');
-        return;
-      }
-      if (room.shieldedStones.includes(`${opp.x},${opp.y}`)) {
-        socket.emit('cardError', '相手の石は守護されており入れ替えられません！');
-        return;
-      }
+      if (room.board[own.y]?.[own.x] !== myColor || room.board[opp.y]?.[opp.x] !== opponent) return;
+      if (room.shieldedStones.includes(`${opp.x},${opp.y}`)) { socket.emit('cardError', '相手の石は守護されており入れ替えられません！'); return; }
       const nextBoard = room.board.map(r => [...r]);
       nextBoard[own.y][own.x] = opponent;
       nextBoard[opp.y][opp.x] = myColor;
-
-      // 入れ替え後の呼吸点チェック（自殺になる場合は不可）
       if (getGroupAndLibertiesGeneric(nextBoard, boardSize, opp.x, opp.y).liberties === 0 ||
           getGroupAndLibertiesGeneric(nextBoard, boardSize, own.x, own.y).liberties === 0) {
         socket.emit('cardError', '入れ替えると呼吸点が0になる石があるため使用できません');
@@ -1570,36 +1807,24 @@ io.on('connection', (socket) => {
       skillLog = '🔄【位置交換】自分の石と相手の石の場所を入れ替えました！';
     }
 
-    // 使ったスキルカードを新しいランダムカードに補充＆1手分消費
     room.skillHands[myColor][skillSlot] = SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)];
     room.skillUsedThisTurn = true;
     room.remainingMoves -= 1;
-
-    if (room.settings.byoyomiSec > 0) {
-      room.playerTimers[myColor].timeLeft = room.settings.byoyomiSec;
-    }
+    if (room.settings.byoyomiSec > 0) room.playerTimers[myColor].timeLeft = room.settings.byoyomiSec;
     room.lastTick = Date.now();
-
     io.to(`card_${roomId}`).emit('cardSound', { type: 'skill' });
     io.to(`card_${roomId}`).emit('cardToast', skillLog);
-
-    if (room.remainingMoves <= 0) {
-      endCardTurnServer(roomId, false);
-    } else {
-      broadcastCardState(roomId);
-    }
+    if (room.remainingMoves <= 0) endCardTurnServer(roomId, false);
+    else broadcastCardState(roomId);
   });
 
   socket.on('cardPass', () => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room || room.gameOver) return;
-
     const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
     if (myColor === 0 || myColor !== room.currentTurn) return;
-
-    const passer = myColor === 1 ? '黒' : '白';
-    io.to(`card_${roomId}`).emit('cardToast', `${passer}がパスしました`);
+    io.to(`card_${roomId}`).emit('cardToast', `${myColor === 1 ? '黒' : '白'}がパスしました`);
     endCardTurnServer(roomId, true);
   });
 
@@ -1607,28 +1832,17 @@ io.on('connection', (socket) => {
     const roomId = socket.cardRoomId;
     const room = cardRooms[roomId];
     if (!room) return;
-    const myColor = room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0;
-    if (myColor === 0) {
+    if ((room.seats[1] === socket.id ? 1 : room.seats[2] === socket.id ? 2 : 0) === 0) {
       socket.emit('cardError', '観戦者は新規対局を開始できません');
       return;
     }
-
     const oldSeats = { ...room.seats };
     const oldSpectators = new Set(room.spectators);
     const oldUsers = { ...room.users };
-
     const lockUntilGameEnd = !room.gameOver && Boolean(room.settings?.noSkillCards);
     const mergedSettings = newSettings
-      ? {
-          ...room.settings,
-          ...newSettings,
-          // 対局中は最後まで外せないが、対局終了後の新規対局では解除可能
-          noSkillCards: lockUntilGameEnd || Boolean(newSettings.noSkillCards)
-        }
-      : {
-          ...room.settings,
-          noSkillCards: lockUntilGameEnd
-        };
+      ? { ...room.settings, ...newSettings, noSkillCards: lockUntilGameEnd || Boolean(newSettings.noSkillCards) }
+      : { ...room.settings, noSkillCards: lockUntilGameEnd };
 
     cardRooms[roomId] = createCardRoom(mergedSettings);
     cardRooms[roomId].seats = oldSeats;
@@ -1638,7 +1852,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    // 1. リアルタイム囲碁
     const roomId = socket.roomId;
     const room = rooms[roomId];
     if (room) {
@@ -1649,8 +1862,6 @@ io.on('connection', (socket) => {
         delete rooms[roomId];
       }
     }
-
-    // 2. 普通の囲碁
     const stdRoomId = socket.stdRoomId;
     const stdRoom = standardRooms[stdRoomId];
     if (stdRoom) {
@@ -1661,8 +1872,6 @@ io.on('connection', (socket) => {
         delete standardRooms[stdRoomId];
       }
     }
-
-    // 3. ターン制カード囲碁
     const cardRoomId = socket.cardRoomId;
     const cardRoom = cardRooms[cardRoomId];
     if (cardRoom) {

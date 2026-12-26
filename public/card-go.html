@@ -404,6 +404,7 @@
       <button class="seat-btn" id="seat-1-btn" style="display:none;">● 黒に座る</button>
       <button class="seat-btn" id="seat-2-btn" style="display:none;">○ 白に座る</button>
       <button id="spectate-btn" style="display:none;">👁 観戦へ</button>
+      <button id="card-bot-btn" style="background:#7c3aed; border-color:#a78bfa;">🤖 CPU追加</button>
     </div>
   </div>
 </div>
@@ -755,6 +756,9 @@
   });
 
   socket.on('cardState', (state) => {
+      const _hasBot = (state.players[1]?.id === 'BOT_CARD_AI') || (state.players[2]?.id === 'BOT_CARD_AI');
+      const _botBtn = document.getElementById('card-bot-btn');
+      if (_botBtn) _botBtn.textContent = _hasBot ? '🤖 CPU解除' : '🤖 CPU追加';
     if (!isOnlineMode()) return;
 
     const srvBoardSize = state.settings.boardSize || (state.board ? state.board.length : 19);
@@ -1791,6 +1795,7 @@
   // 初期表示時はオンライン対人戦として自動接続
   connectCardOnlineRoom();
   requestAnimationFrame(timerLoop);
+  document.getElementById('card-bot-btn')?.addEventListener('click', () => socket.emit('cardToggleBot'));
 </script>
 </body>
 </html>

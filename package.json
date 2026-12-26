@@ -1,12 +1,13 @@
 {
-  "name": "realtime-igo",
-  "version": "1.4.0",
+  "name": "realtime-igo-bot",
+  "version": "1.0.0",
+  "description": "Online Realtime Go & Card Go with lightweight Nano-CNN bots",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "express": "^4.18.2",
-    "socket.io": "^4.7.4"
+    "socket.io": "^4.7.5"
   }
 }
