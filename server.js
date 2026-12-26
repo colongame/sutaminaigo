@@ -14,13 +14,30 @@ process.on('unhandledRejection', (reason) => {
 // ===== 超軽量Nano-AI推論エンジン（共通） =====
 const REALTIME_BOT_ID = 'BOT_REALTIME_AI';
 const CARD_BOT_ID = 'BOT_CARD_AI';
+const SUPPORTED_BOARD_SIZES = new Set([9, 13, 19]);
+
+function normalizeBoardSize(val, fallback = 19) {
+  const n = Number(val);
+  return SUPPORTED_BOARD_SIZES.has(n) ? n : fallback;
+}
+
+function normalizeWeightsDict(rawWeights) {
+  if (!rawWeights || typeof rawWeights !== 'object') return null;
+  const out = {};
+  for (const [k, v] of Object.entries(rawWeights)) {
+    const clean = k.replace(/^(?:module\.|net\.|model\.)+/, '');
+    out[clean] = v;
+  }
+  return out;
+}
 
 let realtimeBotModel = null;
+let realtimeBotModel9 = null;
 let cardBotModel = null;
 
-function loadOptionalJsonModel(filename, label) {
+function loadOptionalJsonModel(filename, label, envVarName = 'GO_BOT_MODEL_PATH') {
   const candidates = [
-    process.env.GO_BOT_MODEL_PATH,
+    process.env[envVarName],
     path.join(__dirname, filename),
     path.join(__dirname, 'models', filename),
   ].filter(Boolean);
@@ -29,7 +46,10 @@ function loadOptionalJsonModel(filename, label) {
     try {
       if (!fs.existsSync(p)) continue;
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-      if (parsed && (parsed.weights || parsed.state_dict)) {
+      const rawW = parsed && (parsed.weights || parsed.state_dict);
+      const weights = normalizeWeightsDict(rawW);
+      if (parsed && weights) {
+        parsed.weights = weights;
         console.log(`${label} 読み込み完了: ${p}`);
         return parsed;
       }
@@ -41,7 +61,10 @@ function loadOptionalJsonModel(filename, label) {
   return null;
 }
 
-realtimeBotModel = loadOptionalJsonModel('realtime_go_bot_lite.json', '軽量リアルタイム囲碁AIモデル');
+realtimeBotModel = loadOptionalJsonModel('realtime_go_bot_lite.json', '軽量リアルタイム囲碁AIモデル(19路)');
+realtimeBotModel9 =
+  loadOptionalJsonModel('realtime_go_bot_9.json', '軽量リアルタイム囲碁AIモデル(9路)', 'GO_BOT_9_MODEL_PATH') ||
+  loadOptionalJsonModel('realtime_go_bot_lite_9.json', '軽量リアルタイム囲碁AIモデル(9路)', 'GO_BOT_9_MODEL_PATH');
 cardBotModel = loadOptionalJsonModel('card_go_bot_lite.json', '軽量カード囲碁AIモデル');
 
 function conv2dRelu(input, weight, bias) {
@@ -54,7 +77,7 @@ function conv2dRelu(input, weight, bias) {
   );
 
   for (let oc = 0; oc < outC; oc++) {
-    const b = bias[oc];
+    const b = bias ? bias[oc] : 0;
     const wOc = weight[oc];
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
@@ -81,16 +104,29 @@ function conv2dRelu(input, weight, bias) {
   return out;
 }
 
-function runRealtimeBotInference(room, botColor) {
-  if (!realtimeBotModel || !realtimeBotModel.weights) return null;
-  const size = SIZE;
-  if (realtimeBotModel.board_size && realtimeBotModel.board_size !== size) return null;
+function getRealtimeModelForSize(size) {
+  if (size === 9 && realtimeBotModel9 && realtimeBotModel9.weights) {
+    return realtimeBotModel9;
+  }
+  if (realtimeBotModel && realtimeBotModel.weights) {
+    if (!realtimeBotModel.board_size || realtimeBotModel.board_size === size) {
+      return realtimeBotModel;
+    }
+  }
+  return null;
+}
 
-  const w = realtimeBotModel.weights;
-  if (!w['conv1.weight'] || !w['conv2.weight'] || !w['move_conv.weight'] || !w['wait_fc.weight']) {
+function runRealtimeBotInference(room, botColor) {
+  const size = normalizeBoardSize(room.boardSize, SIZE);
+  const model = getRealtimeModelForSize(size);
+  if (!model || !model.weights) return null;
+
+  const w = model.weights;
+  if (!w['conv1.weight'] || !w['conv2.weight'] || !w['move_conv.weight']) {
     return null;
   }
 
+  const expectedInCh = Number(model.in_ch) || w['conv1.weight'][0].length;
   const opp = botColor === 1 ? 2 : 1;
   const makePlane = (val) => Array.from({ length: size }, () => new Float32Array(size).fill(val));
   const myStones = makePlane(0);
@@ -111,7 +147,7 @@ function runRealtimeBotInference(room, botColor) {
   const myGenki = room.teams[botColor].isGenki ? 1.0 : 0.0;
   const oppGenki = room.teams[opp].isGenki ? 1.0 : 0.0;
 
-  const obs = [
+  const planes = [
     myStones,
     oppStones,
     empty,
@@ -120,6 +156,8 @@ function runRealtimeBotInference(room, botColor) {
     makePlane(myGenki),
     makePlane(oppGenki)
   ];
+  const obs = planes.slice(0, Math.min(expectedInCh, planes.length));
+  if (obs.length !== w['conv1.weight'][0].length) return null;
 
   const h1 = conv2dRelu(obs, w['conv1.weight'], w['conv1.bias']);
   const h2 = conv2dRelu(h1, w['conv2.weight'], w['conv2.bias']);
@@ -137,7 +175,7 @@ function runRealtimeBotInference(room, botColor) {
 
   const moveLogits = new Float32Array(area);
   const mW = w['move_conv.weight'][0];
-  const mB = w['move_conv.bias'][0];
+  const mB = w['move_conv.bias'] ? w['move_conv.bias'][0] : 0;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let s = mB;
@@ -146,8 +184,11 @@ function runRealtimeBotInference(room, botColor) {
     }
   }
 
-  let waitScore = w['wait_fc.bias'][0];
-  for (let c = 0; c < C; c++) waitScore += pooled[c] * w['wait_fc.weight'][0][c];
+  let waitScore = 0;
+  if (w['wait_fc.weight'] && w['wait_fc.bias']) {
+    waitScore = w['wait_fc.bias'][0];
+    for (let c = 0; c < C; c++) waitScore += pooled[c] * w['wait_fc.weight'][0][c];
+  }
 
   return { moveLogits, waitScore };
 }
@@ -382,10 +423,12 @@ const GENKI_THRESHOLD = 6000;
 
 const rooms = {};
 
-function createRoomState() {
+function createRoomState(boardSize = SIZE) {
+  const size = normalizeBoardSize(boardSize, SIZE);
   const now = Date.now();
   return {
-    board: Array.from({ length: SIZE }, () => Array(SIZE).fill(0)),
+    boardSize: size,
+    board: Array.from({ length: size }, () => Array(size).fill(0)),
     captures: { 1: 0, 2: 0 },
     recentBoards: [],
     lastMoves: { 1: null, 2: null },
@@ -435,6 +478,7 @@ function broadcastRoomStatus(roomId) {
   const spectatorMembers = getMemberList(room, room.spectators);
 
   io.to(roomId).emit('playerStatus', {
+    boardSize: room.boardSize || SIZE,
     blackCount: blackMembers.length,
     whiteCount: whiteMembers.length,
     spectatorCount: spectatorMembers.length,
@@ -472,28 +516,36 @@ function stepRealtimeBotAction(roomId) {
   const team = room.teams[botColor];
   if (team.stamina < 1) return;
 
+  const size = normalizeBoardSize(room.boardSize, SIZE);
   const pred = runRealtimeBotInference(room, botColor);
   const opponent = botColor === 1 ? 2 : 1;
   const stRatio = Math.max(0, Math.min(1, team.stamina / MAX_STAMINA));
-  const center = (SIZE - 1) / 2;
+  const center = (size - 1) / 2;
 
-  const candCoords = buildCandidateCoords(room.board, SIZE, botColor, 48);
+  let candCoords = buildCandidateCoords(room.board, size, botColor, size === 9 ? 64 : 48);
+  if (candCoords.length === 0) {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (room.board[y][x] === 0) candCoords.push([x, y]);
+      }
+    }
+  }
   const legalMoves = [];
 
   for (const [x, y] of candCoords) {
-    const sim = simulateBoardMove(room.board, SIZE, x, y, botColor, room.recentBoards);
+    const sim = simulateBoardMove(room.board, size, x, y, botColor, room.recentBoards);
     if (!sim) continue;
 
-    let score = evaluateBoardTactical(sim.nextBoard, SIZE, botColor) + sim.capturedCount * 6.5;
+    let score = evaluateBoardTactical(sim.nextBoard, size, botColor) + sim.capturedCount * 6.5;
     if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 5.0;
     score += (stRatio - 0.5) * 1.4;
 
-    const replies = buildCandidateCoords(sim.nextBoard, SIZE, opponent, 10);
+    const replies = buildCandidateCoords(sim.nextBoard, size, opponent, 10);
     let bestOpp = -Infinity;
     for (const [rx, ry] of replies) {
-      const rSim = simulateBoardMove(sim.nextBoard, SIZE, rx, ry, opponent, [JSON.stringify(room.board)]);
+      const rSim = simulateBoardMove(sim.nextBoard, size, rx, ry, opponent, [JSON.stringify(room.board)]);
       if (!rSim) continue;
-      const rScore = evaluateBoardTactical(rSim.nextBoard, SIZE, opponent) + rSim.capturedCount * 6.5;
+      const rScore = evaluateBoardTactical(rSim.nextBoard, size, opponent) + rSim.capturedCount * 6.5;
       if (rScore > bestOpp) bestOpp = rScore;
     }
     if (bestOpp > -Infinity) score -= bestOpp * 0.75;
@@ -502,7 +554,7 @@ function stepRealtimeBotAction(roomId) {
     score -= dist2 * 0.03;
 
     if (pred) {
-      const idx = y * SIZE + x;
+      const idx = y * size + x;
       score += pred.moveLogits[idx] * 0.15;
     }
 
@@ -536,6 +588,7 @@ function stepRealtimeBotAction(roomId) {
   room.lastActors[botColor] = actorName;
 
   io.to(roomId).emit('boardUpdated', {
+    boardSize: size,
     board: room.board,
     captures: room.captures,
     lastMoves: room.lastMoves,
@@ -1082,12 +1135,13 @@ setInterval(() => {
 
 io.on('connection', (socket) => {
   // ===== 1. リアルタイム囲碁 =====
-  socket.on('joinRoom', ({ roomId, playerName, team = 'auto' }) => {
+  socket.on('joinRoom', ({ roomId, playerName, team = 'auto', boardSize = 19, mode = 'team' }) => {
     if (!roomId) return;
     socket.join(roomId);
     socket.roomId = roomId;
 
-    if (!rooms[roomId]) rooms[roomId] = createRoomState();
+    const requestedSize = normalizeBoardSize(boardSize, SIZE);
+    if (!rooms[roomId]) rooms[roomId] = createRoomState(requestedSize);
     const room = rooms[roomId];
     removeFromAllRoles(room, socket.id);
 
@@ -1102,6 +1156,12 @@ io.on('connection', (socket) => {
     if (assignedColor === 1 || assignedColor === 2) room.teams[assignedColor].members.add(socket.id);
     else room.spectators.add(socket.id);
 
+    if (mode === 'vs_bot') {
+      const botTeam = assignedColor === 1 ? 2 : 1;
+      room.users[REALTIME_BOT_ID] = { name: '🤖 CPUボット', role: botTeam };
+      room.teams[botTeam].members.add(REALTIME_BOT_ID);
+    }
+
     const isReadyNow = room.teams[1].members.size > 0 && room.teams[2].members.size > 0;
     if (!wasReady && isReadyNow) {
       const now = Date.now();
@@ -1114,6 +1174,7 @@ io.on('connection', (socket) => {
       color: assignedColor,
       myName: cleanName,
       room: {
+        boardSize: room.boardSize,
         board: room.board,
         captures: room.captures,
         lastMoves: room.lastMoves,
@@ -1197,6 +1258,7 @@ io.on('connection', (socket) => {
       color: targetColor,
       myName: room.users[socket.id].name,
       room: {
+        boardSize: room.boardSize,
         board: room.board,
         captures: room.captures,
         lastMoves: room.lastMoves,
@@ -1217,41 +1279,18 @@ io.on('connection', (socket) => {
       socket.emit('errorMsg', '相手チームの参加を待っています');
       return;
     }
+    const size = normalizeBoardSize(room.boardSize, SIZE);
+    if (x < 0 || x >= size || y < 0 || y >= size || room.board[y][x] !== 0) return;
+
     const team = room.teams[color];
-    if (room.board[y][x] !== 0) return;
     if (team.stamina < 1) {
       socket.emit('errorMsg', 'チームのスタミナが足りません！');
       return;
     }
 
-    const nextBoard = room.board.map(row => [...row]);
-    nextBoard[y][x] = color;
-    const opponent = color === 1 ? 2 : 1;
-    let capturedCount = 0;
-
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || nx >= SIZE || ny < 0 || ny >= SIZE) continue;
-      if (nextBoard[ny][nx] === opponent) {
-        const group = getGroupAndLiberties(nextBoard, nx, ny);
-        if (group.liberties === 0) {
-          for (const [sx, sy] of group.stones) {
-            nextBoard[sy][sx] = 0;
-            capturedCount++;
-          }
-        }
-      }
-    }
-
-    const myGroup = getGroupAndLiberties(nextBoard, x, y);
-    if (myGroup.liberties === 0) {
-      socket.emit('errorMsg', '自殺手のため打てません');
-      return;
-    }
-
-    const nextBoardStr = JSON.stringify(nextBoard);
-    if (room.recentBoards.includes(nextBoardStr)) {
-      socket.emit('errorMsg', 'コウのためすぐには取り返せません');
+    const sim = simulateBoardMove(room.board, size, x, y, color, room.recentBoards);
+    if (!sim) {
+      socket.emit('errorMsg', '着手できない場所です（自殺手またはコウ）');
       return;
     }
 
@@ -1263,18 +1302,19 @@ io.on('connection', (socket) => {
     room.recentBoards.push(JSON.stringify(room.board));
     if (room.recentBoards.length > 2) room.recentBoards.shift();
 
-    room.board = nextBoard;
-    room.captures[color] += capturedCount;
+    room.board = sim.nextBoard;
+    room.captures[color] += sim.capturedCount;
     room.lastMoves[color] = { x, y };
     room.lastActors[color] = actorName;
 
     io.to(roomId).emit('boardUpdated', {
+      boardSize: size,
       board: room.board,
       captures: room.captures,
       lastMoves: room.lastMoves,
       lastActors: room.lastActors,
       teams: serializeTeams(room.teams),
-      capturedCount,
+      capturedCount: sim.capturedCount,
       lastMoveInfo: { color, name: actorName, x, y }
     });
   });
@@ -1287,18 +1327,20 @@ io.on('connection', (socket) => {
       socket.emit('errorMsg', '観戦者は盤面リセットできません');
       return;
     }
+    const size = normalizeBoardSize(room.boardSize, SIZE);
     const t1Members = room.teams[1].members;
     const t2Members = room.teams[2].members;
     const currentSpectators = room.spectators;
     const currentUsers = room.users;
 
-    rooms[roomId] = createRoomState();
+    rooms[roomId] = createRoomState(size);
     rooms[roomId].teams[1].members = t1Members;
     rooms[roomId].teams[2].members = t2Members;
     rooms[roomId].spectators = currentSpectators;
     rooms[roomId].users = currentUsers;
 
     io.to(roomId).emit('boardUpdated', {
+      boardSize: size,
       board: rooms[roomId].board,
       captures: rooms[roomId].captures,
       lastMoves: rooms[roomId].lastMoves,
