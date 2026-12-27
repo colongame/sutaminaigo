@@ -399,7 +399,6 @@ function computeTerritoryOwnerMap(board, boardSize) {
   return owner;
 }
 
-// 死活評価：グループ単位の呼吸点・眼数・アタリを総合評価
 function evaluateLifeAndDeath(board, boardSize, color) {
   const opp = color === 1 ? 2 : 1;
   const seen = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
@@ -408,10 +407,8 @@ function evaluateLifeAndDeath(board, boardSize, color) {
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
       if (board[y][x] !== 0) continue;
-      const eyeB = classifyPointEye(board, boardSize, x, y, 1);
-      const eyeW = classifyPointEye(board, boardSize, x, y, 2);
-      if (eyeB === 'true') eyeCount[1]++;
-      if (eyeW === 'true') eyeCount[2]++;
+      if (classifyPointEye(board, boardSize, x, y, 1) === 'true') eyeCount[1]++;
+      if (classifyPointEye(board, boardSize, x, y, 2) === 'true') eyeCount[2]++;
     }
   }
 
@@ -426,15 +423,9 @@ function evaluateLifeAndDeath(board, boardSize, color) {
       const sizeWeight = Math.min(8, g.stones.length);
       const sign = c === color ? 1 : -1;
 
-      if (g.liberties === 1) {
-        // アタリ（死活直結）
-        score -= sign * (22.0 + sizeWeight * 8.0);
-      } else if (g.liberties === 2) {
-        // 2手前（危険）
-        score -= sign * (6.0 + sizeWeight * 2.5);
-      } else if (g.liberties >= 4) {
-        score += sign * (1.5 + sizeWeight * 0.4);
-      }
+      if (g.liberties === 1) score -= sign * (22.0 + sizeWeight * 8.0);
+      else if (g.liberties === 2) score -= sign * (6.0 + sizeWeight * 2.5);
+      else if (g.liberties >= 4) score += sign * (1.5 + sizeWeight * 0.4);
     }
   }
   return score;
@@ -508,7 +499,7 @@ function buildCandidateCoords(board, boardSize, turn, limit = 64) {
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
       if (board[y][x] !== 0) continue;
-      let weight = 0;
+      let weight = 0.1;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
@@ -516,7 +507,7 @@ function buildCandidateCoords(board, boardSize, turn, limit = 64) {
         if (v === opp) weight += (Math.abs(dx) + Math.abs(dy) <= 1 ? 5 : 2.5);
         else if (v === turn) weight += (Math.abs(dx) + Math.abs(dy) <= 1 ? 2.5 : 1.2);
       }
-      if (weight > 0) scoredPts.push([weight, x, y]);
+      scoredPts.push([weight, x, y]);
     }
   }
   scoredPts.sort((a, b) => b[0] - a[0]);
@@ -543,6 +534,16 @@ function simulateBoardMove(board, boardSize, x, y, color, recentBoards = null) {
   if (myGroup.liberties === 0) return null;
   if (recentBoards && recentBoards.includes(JSON.stringify(nextBoard))) return null;
   return { nextBoard, capturedCount, myLibs: myGroup.liberties };
+}
+
+function hasAnyLegalMove(board, boardSize, color, recentBoards = null) {
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== 0) continue;
+      if (simulateBoardMove(board, boardSize, x, y, color, recentBoards)) return true;
+    }
+  }
+  return false;
 }
 
 function calcOppCaptureRisk(board, boardSize, oppColor) {
@@ -717,11 +718,28 @@ function finishRoomKomi0(roomId, reason) {
   });
 }
 
+function finishRoomByNoMoves(roomId, loserColor) {
+  const room = rooms[roomId]; if (!room || room.finished) return;
+  const winnerColor = loserColor === 1 ? 2 : 1;
+  const loserName = loserColor === 1 ? '黒' : '白';
+  const winnerName = winnerColor === 1 ? '黒' : '白';
+  room.finished = true;
+  room.endReason = `${loserName}に打てる手がないため${winnerName}の勝ち`;
+  room.deadKeys = [];
+  room.botMatch.enabled = false;
+  const baseScore = calcAreaScoreKomi0(room.board, room.boardSize, new Set());
+  room.score = { ...baseScore, winner: `${winnerName}勝ち` };
+  io.to(roomId).emit('gameFinished', {
+    ...serializeRoomSnapshot(room),
+    reason: room.endReason
+  });
+}
+
 function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   const size = normalizeBoardSize(room.boardSize, SIZE);
   const opp = turn === 1 ? 2 : 1;
   const center = (size - 1) / 2;
-  const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 64 : 48);
+  const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 81 : 64);
   const baseLifeScore = evaluateLifeAndDeath(room.board, size, turn);
   const currentRisk = calcOppCaptureRisk(room.board, size, opp);
   const terrOwner = computeTerritoryOwnerMap(room.board, size);
@@ -733,9 +751,7 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
     const sim = simulateBoardMove(room.board, size, x, y, turn, room.recentBoards);
     if (!sim) continue;
 
-    // 自分の確定地の中は絶対に埋めない
-    if (sim.capturedCount === 0 && terrOwner[y][x] === turn) continue;
-
+    const isMyTerritory = sim.capturedCount === 0 && terrOwner[y][x] === turn;
     const ownEye = sim.capturedCount === 0 && isOwnEye(room.board, size, x, y, turn);
     const nextLifeScore = evaluateLifeAndDeath(sim.nextBoard, size, turn);
     const lifeDelta = nextLifeScore - baseLifeScore;
@@ -748,6 +764,7 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
       sim.capturedCount * 20.0 -
       ((x - center) ** 2 + (y - center) ** 2) * 0.03;
 
+    if (isMyTerritory) score -= 35.0;
     if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 40.0;
     if (minMyLibs === 1 && sim.capturedCount === 0) score -= 35.0;
     if (ownEye) score -= 120.0;
@@ -760,15 +777,15 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
     if (noiseScale > 0) score += (Math.random() - 0.5) * noiseScale;
 
     const entry = {
-      x, y, score, lifeDelta, ownEye, riskIncrease, minMyLibs,
+      x, y, score, lifeDelta, isMyTerritory, ownEye, riskIncrease, minMyLibs,
       nextBoard: sim.nextBoard, capturedCount: sim.capturedCount
     };
 
     const isSuicidal =
       ownEye ||
+      isMyTerritory ||
       (sim.capturedCount === 0 && sim.myLibs === 1) ||
-      (sim.capturedCount === 0 && riskIncrease >= 2) ||
-      (sim.capturedCount === 0 && lifeDelta < -12.0);
+      (sim.capturedCount === 0 && riskIncrease >= 2);
 
     if (!isSuicidal) safeMoves.push(entry);
     fallbackMoves.push(entry);
@@ -784,17 +801,25 @@ function stepRealtimeBotAction(roomId) {
   const room = rooms[roomId]; if (!room || room.finished || room.botMatch.enabled) return;
   const botColor = room.teams[1].members.has(REALTIME_BOT_ID) ? 1 : room.teams[2].members.has(REALTIME_BOT_ID) ? 2 : 0;
   if (!botColor || !room.teams[1].members.size || !room.teams[2].members.size) return;
+
+  if (!hasAnyLegalMove(room.board, room.boardSize, botColor, room.recentBoards)) {
+    finishRoomByNoMoves(roomId, botColor);
+    return;
+  }
+
   const team = room.teams[botColor];
   if (team.stamina < 1) return;
 
   const pred = runRealtimeBotInference(room, botColor);
   room.lastModelSource = pred ? 'MLP' : 'HEURISTIC';
   const chosen = pickGuardedMove(room, botColor, pred, 0);
-  if (!chosen) return;
+  if (!chosen) {
+    finishRoomByNoMoves(roomId, botColor);
+    return;
+  }
 
-  const canCaptureNow = chosen.capturedCount > 0;
-  const improvesLife = chosen.lifeDelta >= 4.0;
-  if (!canCaptureNow && !improvesLife && chosen.score < 3.0) return;
+  // スタミナが5未満で捕獲もないときは貯める
+  if (chosen.capturedCount === 0 && team.stamina < 5) return;
 
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
@@ -822,6 +847,12 @@ function stepBotVsBotAction(roomId) {
 
   const actorName = turn === 1 ? '🤖 AI黒' : '🤖 AI白';
 
+  // 打てる手がなくなったら負け
+  if (!hasAnyLegalMove(room.board, room.boardSize, turn, room.recentBoards)) {
+    finishRoomByNoMoves(roomId, turn);
+    return;
+  }
+
   if (team.stamina < 1) {
     room.lastActors[turn] = `${actorName}(貯め 0)`;
     room.botMatch.turn = opp;
@@ -829,24 +860,15 @@ function stepBotVsBotAction(roomId) {
   }
 
   const chosen = pickGuardedMove(room, turn, pred, 0.0);
-  const canCaptureNow = chosen && chosen.capturedCount > 0;
-  const improvesLife = chosen && chosen.lifeDelta >= 4.0;
-  const isSuicidal = !chosen || chosen.ownEye || (!canCaptureNow && chosen.lifeDelta < -12.0);
-  const isWorthwhile = chosen && (canCaptureNow || improvesLife || chosen.score >= 3.0);
+  if (!chosen) {
+    finishRoomByNoMoves(roomId, turn);
+    return;
+  }
 
-  if (isSuicidal || !isWorthwhile) {
-    room.consecutivePasses += 1;
-    room.lastActors[turn] = `${actorName}(パス/死活維持)`;
-    if (room.consecutivePasses >= 2) {
-      finishRoomKomi0(roomId, 'AI同士が双方パス（コミ0）');
-      return;
-    }
+  // 捕獲できるか、スタミナが5以上になるまでは貯める
+  if (chosen.capturedCount === 0 && team.stamina < 5) {
+    room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/5)`;
     room.botMatch.turn = opp;
-    io.to(roomId).emit('boardUpdated', {
-      ...serializeRoomSnapshot(room),
-      capturedCount: 0,
-      lastMoveInfo: { color: turn, name: actorName, isPass: true, modelSource }
-    });
     return;
   }
 
@@ -859,7 +881,7 @@ function stepBotVsBotAction(roomId) {
   room.board = chosen.nextBoard;
   room.captures[turn] += chosen.capturedCount;
   room.lastMoves[turn] = { x: chosen.x, y: chosen.y };
-  room.lastActors[turn] = canCaptureNow ? `${actorName}(捕獲!)` : actorName;
+  room.lastActors[turn] = chosen.capturedCount > 0 ? `${actorName}(捕獲!)` : actorName;
   room.botMatch.turn = opp;
 
   io.to(roomId).emit('boardUpdated', {
@@ -993,8 +1015,12 @@ function stepCardBotAction(roomId) {
   }
 
   if (!legalMoves.length) {
-    io.to(`card_${roomId}`).emit('cardToast', '🤖 CPUボットがパスしました');
-    endCardTurnServer(roomId, true);
+    room.gameOver = true;
+    room.resultData = {
+      title: `${botColor === 1 ? '白' : '黒'}の勝ち！`,
+      reason: `CPUボット(${botColor === 1 ? '黒' : '白'})に打てる手がなくなりました`
+    };
+    broadcastCardState(roomId);
     return;
   }
   const chosen = legalMoves[0];
@@ -1179,6 +1205,10 @@ io.on('connection', (socket) => {
       capturedCount: sim.capturedCount,
       lastMoveInfo: { color, name: actorName, x, y, isPass: false, modelSource: room.lastModelSource }
     });
+    const opp = color === 1 ? 2 : 1;
+    if (!hasAnyLegalMove(room.board, room.boardSize, opp, room.recentBoards)) {
+      finishRoomByNoMoves(socket.roomId, opp);
+    }
   });
 
   socket.on('passMove', () => {
