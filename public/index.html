@@ -6,284 +6,64 @@
   <title>オンラインリアルタイム囲碁（複数人チーム戦＆観戦）</title>
   <style>
     body {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
-      margin: 0;
-      background-color: #222;
-      color: #fff;
-      font-family: sans-serif;
-      user-select: none;
-      padding: 10px;
-      box-sizing: border-box;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 100vh; margin: 0; background-color: #222; color: #fff;
+      font-family: sans-serif; user-select: none; padding: 10px; box-sizing: border-box;
     }
     #lobby {
-      background: #333;
-      padding: 24px;
-      border-radius: 10px;
-      text-align: center;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.5);
-      max-width: 92vw;
+      background: #333; padding: 24px; border-radius: 10px; text-align: center;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.5); max-width: 92vw;
     }
-    .form-row {
-      margin-bottom: 12px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
-    .form-row label {
-      font-size: 12px;
-      color: #d1d5db;
-    }
+    .form-row { margin-bottom: 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .form-row label { font-size: 12px; color: #d1d5db; }
     #lobby input, #lobby select {
-      padding: 8px 12px;
-      font-size: 15px;
-      border-radius: 4px;
-      border: none;
-      width: 240px;
-      box-sizing: border-box;
+      padding: 8px 12px; font-size: 15px; border-radius: 4px; border: none; width: 240px; box-sizing: border-box;
     }
-    #lobby select {
-      background: #1f2937;
-      color: #fff;
-      border: 1px solid #555;
-    }
-    .lobby-buttons {
-      display: flex;
-      gap: 8px;
-      justify-content: center;
-      flex-wrap: wrap;
-      margin-top: 14px;
-      margin-bottom: 16px;
-    }
-    .practice-link-box {
-      border-top: 1px solid #4b5563;
-      padding-top: 14px;
-    }
+    #lobby select { background: #1f2937; color: #fff; border: 1px solid #555; }
+    .lobby-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px; margin-bottom: 16px; }
+    .practice-link-box { border-top: 1px solid #4b5563; padding-top: 14px; }
     a.practice-btn {
-      display: inline-block;
-      padding: 8px 16px;
-      background: #0d9488;
-      color: #fff;
-      text-decoration: none;
-      border-radius: 4px;
-      font-size: 13px;
-      font-weight: bold;
+      display: inline-block; padding: 8px 16px; background: #0d9488; color: #fff;
+      text-decoration: none; border-radius: 4px; font-size: 13px; font-weight: bold;
     }
-    a.practice-btn:hover {
-      background: #0f766e;
-    }
-    #game-container {
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      width: 100%;
-      max-width: 960px;
-    }
+    #game-container { display: none; flex-direction: column; align-items: center; width: 100%; max-width: 960px; }
     .controls-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      width: 100%;
-      max-width: 840px;
-      margin-bottom: 8px;
-      font-size: 13px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 6px; width: 100%; max-width: 840px; margin-bottom: 8px; font-size: 13px;
     }
-    .status-badges {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
+    .status-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .board-badge, .spectator-badge {
+      background: #1f2937; color: #fde68a; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; border: 1px solid #6b7280;
     }
-    .board-badge {
-      background: #1f2937;
-      color: #fde68a;
-      padding: 3px 8px;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: bold;
-      border: 1px solid #6b7280;
-    }
-    .spectator-badge {
-      background: #374151;
-      color: #93c5fd;
-      padding: 3px 8px;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: bold;
-      border: 1px solid #4b5563;
-    }
-    .model-badge {
-      background: #1e293b;
-      color: #86efac;
-      padding: 3px 8px;
-      border-radius: 12px;
-      font-size: 12px;
-      font-weight: bold;
-      border: 1px solid #22c55e;
-    }
-    .model-badge.fallback {
-      color: #fcd34d;
-      border-color: #d97706;
-    }
-    .btn-group {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-    .name-edit-inline {
-      display: flex;
-      gap: 4px;
-      align-items: center;
-    }
-    .name-edit-inline input {
-      padding: 4px 8px;
-      font-size: 12px;
-      border-radius: 4px;
-      border: 1px solid #555;
-      background: #18181b;
-      color: #fff;
-      width: 104px;
-    }
-    select.mini-select {
-      padding: 4px 6px;
-      font-size: 12px;
-      border-radius: 4px;
-      border: 1px solid #555;
-      background: #1f2937;
-      color: #fff;
-    }
-    #message-box {
-      color: #ff6b6b;
-      font-weight: bold;
-    }
-    .arena-row {
-      display: flex;
-      align-items: stretch;
-      justify-content: center;
-      gap: 12px;
-      width: 100%;
-    }
+    .spectator-badge { background: #374151; color: #93c5fd; border-color: #4b5563; }
+    .model-badge { background: #1e293b; color: #86efac; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; border: 1px solid #22c55e; }
+    .model-badge.fallback { color: #fcd34d; border-color: #d97706; }
+    .btn-group { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .name-edit-inline { display: flex; gap: 4px; align-items: center; }
+    .name-edit-inline input { padding: 4px 8px; font-size: 12px; border-radius: 4px; border: 1px solid #555; background: #18181b; color: #fff; width: 104px; }
+    select.mini-select { padding: 4px 6px; font-size: 12px; border-radius: 4px; border: 1px solid #555; background: #1f2937; color: #fff; }
+    #message-box { color: #ff6b6b; font-weight: bold; }
+    .arena-row { display: flex; align-items: stretch; justify-content: center; gap: 12px; width: 100%; }
     .side-panel {
-      width: 148px;
-      flex-shrink: 0;
-      background: #333;
-      padding: 10px;
-      border-radius: 8px;
-      border: 2px solid #555;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 8px;
-      transition: all 0.2s;
-      box-sizing: border-box;
+      width: 148px; flex-shrink: 0; background: #333; padding: 10px; border-radius: 8px; border: 2px solid #555;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px; box-sizing: border-box;
     }
     .side-panel.me { border-color: #4fc3f7; }
-    .side-panel.genki {
-      border-color: #ffd700;
-      box-shadow: 0 0 15px rgba(255, 215, 0, 0.5);
-      background: #3d3518;
-    }
-    .player-header {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      font-weight: bold;
-      font-size: 13px;
-    }
-    .genki-badge {
-      color: #ffd700;
-      font-size: 11px;
-      display: none;
-    }
-    .side-panel.genki .genki-badge {
-      display: inline;
-      animation: pulse 1s infinite;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-    .vertical-meter-wrap {
-      flex: 1;
-      min-height: 220px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
-    .stamina-bar-bg {
-      width: 28px;
-      flex: 1;
-      min-height: 180px;
-      background: #111;
-      border-radius: 10px;
-      overflow: hidden;
-      position: relative;
-      display: flex;
-      align-items: flex-end;
-      border: 1px solid #4b5563;
-    }
-    .stamina-bar-fill {
-      width: 100%;
-      height: 0%;
-      background: #4caf50;
-      transition: height 0.1s linear;
-    }
-    .side-panel.genki .stamina-bar-fill {
-      background: linear-gradient(0deg, #ff9800, #ffd700);
-    }
-    .stat-lines {
-      font-size: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-    .member-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      max-height: 76px;
-      overflow-y: auto;
-    }
-    .member-chip {
-      background: #222;
-      color: #e5e7eb;
-      border: 1px solid #4b5563;
-      border-radius: 10px;
-      padding: 2px 6px;
-      font-size: 10px;
-    }
-    .member-chip.self {
-      border-color: #4fc3f7;
-      color: #7dd3fc;
-      font-weight: bold;
-    }
-    .last-actor-line {
-      font-size: 11px;
-      color: #d1d5db;
-      word-break: break-all;
-    }
-    button {
-      padding: 8px 14px;
-      font-size: 13px;
-      cursor: pointer;
-      background: #4caf50;
-      color: #fff;
-      border: none;
-      border-radius: 4px;
-      font-weight: bold;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
+    .side-panel.genki { border-color: #ffd700; box-shadow: 0 0 15px rgba(255, 215, 0, 0.5); background: #3d3518; }
+    .player-header { display: flex; flex-direction: column; gap: 2px; font-weight: bold; font-size: 13px; }
+    .genki-badge { color: #ffd700; font-size: 11px; display: none; }
+    .side-panel.genki .genki-badge { display: inline; }
+    .vertical-meter-wrap { flex: 1; min-height: 220px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .stamina-bar-bg { width: 28px; flex: 1; min-height: 180px; background: #111; border-radius: 10px; overflow: hidden; display: flex; align-items: flex-end; border: 1px solid #4b5563; }
+    .stamina-bar-fill { width: 100%; height: 0%; background: #4caf50; transition: height 0.1s linear; }
+    .side-panel.genki .stamina-bar-fill { background: linear-gradient(0deg, #ff9800, #ffd700); }
+    .stat-lines { font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+    .member-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow-y: auto; }
+    .member-chip { background: #222; color: #e5e7eb; border: 1px solid #4b5563; border-radius: 10px; padding: 2px 6px; font-size: 10px; }
+    .member-chip.self { border-color: #4fc3f7; color: #7dd3fc; font-weight: bold; }
+    .last-actor-line { font-size: 11px; color: #d1d5db; word-break: break-all; }
+    button { padding: 8px 14px; font-size: 13px; cursor: pointer; background: #4caf50; color: #fff; border: none; border-radius: 4px; font-weight: bold; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.black-join { background: #1f2937; border: 1px solid #6b7280; }
     button.white-join { background: #e5e7eb; color: #111; }
     button.spectate-join { background: #2563eb; }
@@ -293,51 +73,18 @@
     button.bgm-on { background: #d97706; }
     button.pass-btn { background: #b45309; padding: 5px 10px; font-size: 12px; }
     button.watch-btn { background: #0ea5e9; padding: 5px 10px; font-size: 12px; }
-    canvas {
-      width: min(560px, 72vw);
-      height: auto;
-      aspect-ratio: 1 / 1;
-      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
-      cursor: pointer;
-      border-radius: 4px;
-      flex-shrink: 0;
-    }
+    canvas { width: min(560px, 72vw); height: auto; aspect-ratio: 1 / 1; box-shadow: 0 6px 20px rgba(0,0,0,0.6); cursor: pointer; border-radius: 4px; flex-shrink: 0; }
     canvas.spectator-mode { cursor: default; }
-    #end-modal {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.72);
-      align-items: center;
-      justify-content: center;
-      z-index: 999;
-    }
-    .end-card {
-      background: #1f2937;
-      border: 2px solid #f59e0b;
-      border-radius: 12px;
-      padding: 22px 26px;
-      min-width: 280px;
-      max-width: 90vw;
-      text-align: center;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
-    }
-    .end-card pre {
-      text-align: left;
-      background: #111827;
-      padding: 12px;
-      border-radius: 8px;
-      font-size: 13px;
-      line-height: 1.6;
-      margin: 12px 0 16px;
-      white-space: pre-wrap;
-    }
+    canvas.dead-select-mode { cursor: crosshair; }
+    #end-modal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); align-items: center; justify-content: center; z-index: 999; }
+    .end-card { background: #1f2937; border: 2px solid #f59e0b; border-radius: 12px; padding: 22px 26px; min-width: 280px; max-width: 90vw; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7); }
+    .end-card pre { text-align: left; background: #111827; padding: 12px; border-radius: 8px; font-size: 13px; line-height: 1.6; margin: 12px 0 16px; white-space: pre-wrap; }
     @media (max-width: 780px) {
       .arena-row { flex-wrap: wrap; }
       .side-panel { width: calc(50% - 6px); order: 2; }
       .vertical-meter-wrap { min-height: 90px; }
       .stamina-bar-bg { width: 100%; height: 18px; min-height: 18px; align-items: stretch; }
-      .stamina-bar-fill { width: 0%; height: 100%; transition: width 0.1s linear; }
+      .stamina-bar-fill { width: 0%; height: 100%; }
       canvas { width: min(560px, 95vw); order: 1; }
     }
   </style>
@@ -346,7 +93,7 @@
 
 <div id="lobby">
   <h2>リアルタイム囲碁 オンライン</h2>
-  <p style="font-size:13px; color:#ccc;">盤面と名前・合言葉を選んで参加できます（コミ0面積計算・9路AI同士対局対応）</p>
+  <p style="font-size:13px; color:#ccc;">終局後は盤面クリックで死石を指定して再計算できます</p>
   <div class="form-row">
     <label for="name-input">対局者名（表示名）</label>
     <input type="text" id="name-input" placeholder="例: 太郎" maxlength="16">
@@ -359,8 +106,8 @@
     <label for="board-size-select">盤面サイズ</label>
     <select id="board-size-select">
       <option value="9" selected>9路盤（AI練度高め・推奨）</option>
-      <option value="13">13路盤（中規模）</option>
-      <option value="19">19路盤（標準）</option>
+      <option value="13">13路盤</option>
+      <option value="19">19路盤</option>
     </select>
   </div>
   <div class="form-row">
@@ -379,9 +126,9 @@
     <button id="bot-match-join-btn" class="bot-vs-bot-join">🤖 AI同士対局を観戦</button>
   </div>
   <div class="practice-link-box" style="display:flex; flex-direction:column; gap:8px; align-items:center;">
-    <a href="/practice.html" class="practice-btn">🥋 1人用 練習ページ（連結＆分断Bot戦）へ</a>
-    <a href="/card-go.html" class="practice-btn" style="background:#7c3aed;">🃏 ターン制カード囲碁（1・2・3手数選択＆秒読み）へ</a>
-    <a href="/standard-go.html" class="practice-btn" style="background:#059669;">🏁 普通の囲碁（終局整地・一色碁＆相手ターン表示）へ</a>
+    <a href="/practice.html" class="practice-btn">🥋 1人用 練習ページへ</a>
+    <a href="/card-go.html" class="practice-btn" style="background:#7c3aed;">🃏 ターン制カード囲碁へ</a>
+    <a href="/standard-go.html" class="practice-btn" style="background:#059669;">🏁 普通の囲碁へ</a>
   </div>
 </div>
 
@@ -390,7 +137,7 @@
     <div class="status-badges">
       <span id="role-info">接続中...</span>
       <span class="board-badge" id="board-badge">9路盤</span>
-      <span class="spectator-badge" id="spectator-count" title="">👁 観戦: 0人</span>
+      <span class="spectator-badge" id="spectator-count">👁 観戦: 0人</span>
       <span class="spectator-badge" id="pass-badge">パス: 0/2</span>
       <span class="model-badge fallback" id="model-badge">AI推論: -</span>
     </div>
@@ -401,6 +148,7 @@
         <button class="secondary" id="update-name-btn">名前変更</button>
       </div>
       <button class="pass-btn" id="pass-btn">パス</button>
+      <button class="secondary" id="score-modal-btn" style="display:none; background:#d97706;">集計画面を開く</button>
       <button class="watch-btn" id="watch-bot-btn">🤖 AI同士対局(9路)</button>
       <button class="secondary" id="pause-bot-btn" style="display:none;">一時停止</button>
       <select class="mini-select" id="bot-speed-select">
@@ -420,19 +168,9 @@
 
   <div class="arena-row">
     <div class="side-panel" id="panel-1">
-      <div class="player-header">
-        <span id="name-1">● 黒チーム (0人)</span>
-        <span class="genki-badge">⚡元気玉(4s)</span>
-      </div>
-      <div class="vertical-meter-wrap">
-        <div class="stamina-bar-bg">
-          <div class="stamina-bar-fill" id="bar-1"></div>
-        </div>
-      </div>
-      <div class="stat-lines">
-        <span>スタミナ: <strong id="stamina-1">2</strong> / 10</span>
-        <span>アゲハマ: <strong id="cap-1">0</strong></span>
-      </div>
+      <div class="player-header"><span id="name-1">● 黒チーム (0人)</span><span class="genki-badge">⚡元気玉(4s)</span></div>
+      <div class="vertical-meter-wrap"><div class="stamina-bar-bg"><div class="stamina-bar-fill" id="bar-1"></div></div></div>
+      <div class="stat-lines"><span>スタミナ: <strong id="stamina-1">2</strong> / 10</span><span>アゲハマ: <strong id="cap-1">0</strong></span></div>
       <div class="member-chips" id="members-1"></div>
       <div class="last-actor-line" id="actor-1">最終着手: -</div>
     </div>
@@ -440,19 +178,9 @@
     <canvas id="goban" width="560" height="560"></canvas>
 
     <div class="side-panel" id="panel-2">
-      <div class="player-header">
-        <span id="name-2">○ 白チーム (0人)</span>
-        <span class="genki-badge">⚡元気玉(4s)</span>
-      </div>
-      <div class="vertical-meter-wrap">
-        <div class="stamina-bar-bg">
-          <div class="stamina-bar-fill" id="bar-2"></div>
-        </div>
-      </div>
-      <div class="stat-lines">
-        <span>スタミナ: <strong id="stamina-2">2</strong> / 10</span>
-        <span>アゲハマ: <strong id="cap-2">0</strong></span>
-      </div>
+      <div class="player-header"><span id="name-2">○ 白チーム (0人)</span><span class="genki-badge">⚡元気玉(4s)</span></div>
+      <div class="vertical-meter-wrap"><div class="stamina-bar-bg"><div class="stamina-bar-fill" id="bar-2"></div></div></div>
+      <div class="stat-lines"><span>スタミナ: <strong id="stamina-2">2</strong> / 10</span><span>アゲハマ: <strong id="cap-2">0</strong></span></div>
       <div class="member-chips" id="members-2"></div>
       <div class="last-actor-line" id="actor-2">最終着手: -</div>
     </div>
@@ -463,9 +191,9 @@
   <div class="end-card">
     <h3 id="end-title" style="margin:0;">終局（コミ0）</h3>
     <pre id="end-detail"></pre>
-    <div style="display:flex; gap:8px; justify-content:center;">
+    <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
       <button id="modal-rematch-btn">再戦する</button>
-      <button class="secondary" id="modal-close-btn">盤面を見る</button>
+      <button class="secondary" id="modal-close-btn">盤面で死石をクリック指定</button>
     </div>
   </div>
 </div>
@@ -477,169 +205,88 @@
   const ctx = canvas.getContext('2d');
   const padding = 30;
   const KOMI = 0;
-
   const SUPPORTED_SIZES = new Set([9, 13, 19]);
-  function normalizeSize(n) {
-    const val = Number(n);
-    return SUPPORTED_SIZES.has(val) ? val : 19;
-  }
+  function normalizeSize(n) { const v = Number(n); return SUPPORTED_SIZES.has(v) ? v : 19; }
 
   let size = normalizeSize(document.getElementById('board-size-select').value);
   let cellW = (canvas.width - padding * 2) / (size - 1);
   let cellH = (canvas.height - padding * 2) / (size - 1);
-
-  function setBoardSize(newSize) {
-    size = normalizeSize(newSize);
+  function setBoardSize(n) {
+    size = normalizeSize(n);
     cellW = (canvas.width - padding * 2) / (size - 1);
     cellH = (canvas.height - padding * 2) / (size - 1);
     document.getElementById('board-badge').textContent = `${size}路盤`;
     document.getElementById('board-size-select').value = String(size);
   }
-
-  function makeEmptyBoard(n) {
-    return Array.from({ length: n }, () => Array(n).fill(0));
-  }
+  function makeEmptyBoard(n) { return Array.from({ length: n }, () => Array(n).fill(0)); }
 
   const savedName = localStorage.getItem('igoPlayerName') || '';
   document.getElementById('name-input').value = savedName;
   document.getElementById('ingame-name-input').value = savedName;
 
-  let myColor = 0;
-  let myName = savedName || 'プレイヤー';
-  let latestStatus = {
-    blackCount: 0, whiteCount: 0, spectatorCount: 0,
-    blackMembers: [], whiteMembers: [], spectatorMembers: []
-  };
+  let myColor = 0, myName = savedName || 'プレイヤー';
+  let latestStatus = { blackCount: 0, whiteCount: 0, spectatorCount: 0, blackMembers: [], whiteMembers: [], spectatorMembers: [] };
   let board = makeEmptyBoard(size);
-  let captures = { 1: 0, 2: 0 };
-  let lastMoves = { 1: null, 2: null };
-  let lastActors = { 1: null, 2: null };
-  let consecutivePasses = 0;
-  let finished = false;
-  let endReason = '';
-  let latestScore = null;
-  let modelSource = 'NONE';
+  let captures = { 1: 0, 2: 0 }, lastMoves = { 1: null, 2: null }, lastActors = { 1: null, 2: null };
+  let consecutivePasses = 0, finished = false, endReason = '', latestScore = null, modelSource = 'NONE';
+  let deadKeys = new Set();
   let botMatch = { enabled: false, paused: false, intervalMs: 400, turn: 1 };
   let messageTimer = null;
 
-  let audioCtx = null;
-  let bgmPlaying = true;
-  let bgmTimer = null;
+  let audioCtx = null, bgmPlaying = true, bgmTimer = null, noteStep = 0;
   const kotoScale = [293.66, 329.63, 349.23, 440.00, 493.88, 587.33, 659.25, 698.46, 880.00];
-  let noteStep = 0;
-
-  function initAudio() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  }
-
+  function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
   function playKotoNote(freq, duration = 2.2, volume = 0.06) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
-    const osc1 = audioCtx.createOscillator(), osc2 = audioCtx.createOscillator();
-    const gain = audioCtx.createGain(), filter = audioCtx.createBiquadFilter();
-    osc1.type = 'triangle'; osc2.type = 'sine';
-    osc1.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 2, now);
-    osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1800, now);
-    filter.frequency.exponentialRampToValueAtTime(300, now + duration);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    const osc1 = audioCtx.createOscillator(), osc2 = audioCtx.createOscillator(), gain = audioCtx.createGain(), filter = audioCtx.createBiquadFilter();
+    osc1.type = 'triangle'; osc2.type = 'sine'; osc1.frequency.setValueAtTime(freq, now); osc2.frequency.setValueAtTime(freq * 2, now);
+    filter.type = 'lowpass'; filter.frequency.setValueAtTime(1800, now); filter.frequency.exponentialRampToValueAtTime(300, now + duration);
+    gain.gain.setValueAtTime(0.001, now); gain.gain.linearRampToValueAtTime(volume, now + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc1.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
     osc1.start(now); osc2.start(now); osc1.stop(now + duration); osc2.stop(now + duration);
   }
-
   function startBGM() {
-    initAudio();
-    if (bgmTimer) clearInterval(bgmTimer);
+    initAudio(); if (bgmTimer) clearInterval(bgmTimer);
     const melodyPattern = [0, 3, 2, 1, 3, 5, 4, 3, 2, 1, 0, -1, 3, 4, 5, 3];
     bgmTimer = setInterval(() => {
       if (!bgmPlaying) return;
       const idx = melodyPattern[noteStep % melodyPattern.length];
-      if (idx >= 0) {
-        playKotoNote(kotoScale[idx], 2.5, 0.055);
-        if (noteStep % 4 === 0) playKotoNote(kotoScale[0] * 0.5, 3.5, 0.04);
-      }
+      if (idx >= 0) { playKotoNote(kotoScale[idx], 2.5, 0.055); if (noteStep % 4 === 0) playKotoNote(kotoScale[0] * 0.5, 3.5, 0.04); }
       noteStep++;
     }, 950);
   }
-
   function playStoneSound(isCapture = false) {
     if (!audioCtx || !bgmPlaying) return;
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(isCapture ? 1400 : 1150, now);
-    osc.frequency.exponentialRampToValueAtTime(180, now + 0.045);
-    gain.gain.setValueAtTime(0.28, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.start(now); osc.stop(now + 0.055);
+    osc.type = 'sine'; osc.frequency.setValueAtTime(isCapture ? 1400 : 1150, now); osc.frequency.exponentialRampToValueAtTime(180, now + 0.045);
+    gain.gain.setValueAtTime(0.28, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(gain); gain.connect(audioCtx.destination); osc.start(now); osc.stop(now + 0.055);
   }
-
   document.getElementById('bgm-btn').addEventListener('click', (e) => {
-    initAudio();
-    bgmPlaying = !bgmPlaying;
+    initAudio(); bgmPlaying = !bgmPlaying;
     e.target.textContent = bgmPlaying ? '♪ BGM: ON' : '♪ BGM: OFF';
     e.target.classList.toggle('bgm-on', bgmPlaying);
   });
 
   function showMessage(text) {
     const box = document.getElementById('message-box');
-    box.textContent = text;
-    clearTimeout(messageTimer);
-    messageTimer = setTimeout(() => { box.textContent = ''; }, 1800);
-  }
-
-  function calcAreaScoreKomi0Client(b, n) {
-    let blackStones = 0, whiteStones = 0;
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      if (b[y][x] === 1) blackStones++;
-      else if (b[y][x] === 2) whiteStones++;
-    }
-    let terrB = 0, terrW = 0;
-    const visited = Array.from({ length: n }, () => Array(n).fill(false));
-    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      if (b[y][x] !== 0 || visited[y][x]) continue;
-      const q = [[x, y]]; visited[y][x] = true;
-      let area = 0; const border = new Set();
-      while (q.length) {
-        const [cx, cy] = q.shift(); area++;
-        for (const [dx, dy] of dirs) {
-          const nx = cx + dx, ny = cy + dy;
-          if (nx < 0 || nx >= n || ny < 0 || ny >= n) continue;
-          const v = b[ny][nx];
-          if (v === 0 && !visited[ny][nx]) { visited[ny][nx] = true; q.push([nx, ny]); }
-          else if (v !== 0) border.add(v);
-        }
-      }
-      if (border.size === 1) {
-        if (border.has(1)) terrB += area;
-        else if (border.has(2)) terrW += area;
-      }
-    }
-    const blackScore = blackStones + terrB;
-    const whiteScore = whiteStones + terrW + KOMI;
-    const margin = blackScore - whiteScore;
-    const winner = margin > 0 ? '黒勝ち' : margin < 0 ? '白勝ち' : '引き分け';
-    return { blackStones, whiteStones, terrB, terrW, blackScore, whiteScore, margin, winner };
+    box.textContent = text; clearTimeout(messageTimer);
+    messageTimer = setTimeout(() => { box.textContent = ''; }, 2000);
   }
 
   function openEndModal(score, reason) {
-    const s = score || calcAreaScoreKomi0Client(board, size);
+    const s = score || latestScore || { blackScore: 0, whiteScore: 0, blackStones: 0, whiteStones: 0, terrB: 0, terrW: 0, deadBlack: 0, deadWhite: 0, margin: 0, winner: '-' };
     document.getElementById('end-title').textContent = `終局（コミ0） — ${s.winner}`;
     document.getElementById('end-detail').textContent = [
-      `黒: ${s.blackScore} (石 ${s.blackStones} + 地 ${s.terrB})`,
-      `白: ${s.whiteScore} (石 ${s.whiteStones} + 地 ${s.terrW}, コミ 0)`,
+      `黒: ${s.blackScore} (石 ${s.blackStones} + 地 ${s.terrB}, 死石 ${s.deadBlack ?? 0})`,
+      `白: ${s.whiteScore} (石 ${s.whiteStones} + 地 ${s.terrW}, 死石 ${s.deadWhite ?? 0}, コミ 0)`,
       `差: ${s.margin >= 0 ? '+' : ''}${s.margin}`,
+      `指定死石数: ${deadKeys.size}`,
       reason ? `理由: ${reason}` : ''
     ].filter(Boolean).join('\n');
     document.getElementById('end-modal').style.display = 'flex';
-    document.getElementById('rematch-btn').style.display = 'inline-block';
   }
 
   function refreshModelBadge() {
@@ -655,6 +302,8 @@
     document.getElementById('pause-bot-btn').textContent = botMatch.paused ? '再開' : '一時停止';
     document.getElementById('pass-badge').textContent = `パス: ${consecutivePasses}/2`;
     document.getElementById('rematch-btn').style.display = finished ? 'inline-block' : 'none';
+    document.getElementById('score-modal-btn').style.display = finished ? 'inline-block' : 'none';
+    canvas.classList.toggle('dead-select-mode', finished);
     refreshModelBadge();
   }
 
@@ -665,8 +314,7 @@
     if (rawName) localStorage.setItem('igoPlayerName', rawName);
     const mode = forcedMode || document.getElementById('mode-select').value;
     const boardSize = normalizeSize(mode === 'bot_vs_bot' ? 9 : document.getElementById('board-size-select').value);
-    setBoardSize(boardSize);
-    board = makeEmptyBoard(size);
+    setBoardSize(boardSize); board = makeEmptyBoard(size); deadKeys.clear();
     document.getElementById('ingame-name-input').value = rawName;
     startBGM();
     socket.emit('joinRoom', { roomId, playerName: rawName, team: mode === 'bot_vs_bot' ? 0 : team, boardSize, mode });
@@ -675,10 +323,7 @@
     draw();
   }
 
-  document.getElementById('mode-select').addEventListener('change', (e) => {
-    if (e.target.value === 'bot_vs_bot') setBoardSize(9);
-  });
-
+  document.getElementById('mode-select').addEventListener('change', (e) => { if (e.target.value === 'bot_vs_bot') setBoardSize(9); });
   document.getElementById('auto-join-btn').addEventListener('click', () => enterRoom('auto'));
   document.getElementById('black-join-btn').addEventListener('click', () => enterRoom(1));
   document.getElementById('white-join-btn').addEventListener('click', () => enterRoom(2));
@@ -692,13 +337,10 @@
   });
 
   function renderMemberChips(containerId, members) {
-    const el = document.getElementById(containerId);
-    el.innerHTML = '';
+    const el = document.getElementById(containerId); el.innerHTML = '';
     if (!members || members.length === 0) {
-      const empty = document.createElement('span');
-      empty.style.fontSize = '11px'; empty.style.color = '#9ca3af'; empty.textContent = 'なし';
-      el.appendChild(empty);
-      return;
+      const empty = document.createElement('span'); empty.style.fontSize = '11px'; empty.style.color = '#9ca3af'; empty.textContent = 'なし';
+      el.appendChild(empty); return;
     }
     for (const m of members) {
       const chip = document.createElement('span');
@@ -720,19 +362,19 @@
     const specBadge = document.getElementById('spectator-count');
     specBadge.textContent = `👁 観戦: ${spectatorCount}人`;
     specBadge.title = spectatorMembers?.length ? '観戦者: ' + spectatorMembers.map(m => m.name).join(', ') : '';
-    renderMemberChips('members-1', blackMembers);
-    renderMemberChips('members-2', whiteMembers);
+    renderMemberChips('members-1', blackMembers); renderMemberChips('members-2', whiteMembers);
     document.getElementById('panel-1').classList.toggle('me', myColor === 1);
     document.getElementById('panel-2').classList.toggle('me', myColor === 2);
-    canvas.classList.toggle('spectator-mode', myColor === 0 || botMatch.enabled);
-    const roleText = botMatch.enabled
-      ? `【${myName}】🤖 AI同士対局を観戦中`
+    canvas.classList.toggle('spectator-mode', !finished && (myColor === 0 || botMatch.enabled));
+    const roleText = finished
+      ? `【${myName}】終局：盤面クリックで死石を指定`
+      : botMatch.enabled ? `【${myName}】🤖 AI同士対局を観戦中`
       : myColor === 1 ? `【${myName}】黒チーム` : myColor === 2 ? `【${myName}】白チーム` : `【${myName}】👁 観戦中`;
     document.getElementById('role-info').textContent = roleText;
     document.getElementById('seat-1-btn').style.display = myColor !== 1 ? 'inline-block' : 'none';
     document.getElementById('seat-2-btn').style.display = myColor !== 2 ? 'inline-block' : 'none';
     document.getElementById('leave-seat-btn').style.display = (myColor === 1 || myColor === 2) ? 'inline-block' : 'none';
-    document.getElementById('reset-btn').style.display = (myColor === 1 || myColor === 2 || botMatch.enabled) ? 'inline-block' : 'none';
+    document.getElementById('reset-btn').style.display = (myColor === 1 || myColor === 2 || botMatch.enabled || finished) ? 'inline-block' : 'none';
     refreshActionControls();
   }
 
@@ -746,22 +388,17 @@
     consecutivePasses = Number(room.consecutivePasses || 0);
     finished = Boolean(room.finished);
     endReason = room.endReason || '';
+    deadKeys = new Set(room.deadKeys || []);
     latestScore = room.score || null;
     if (room.modelSource) modelSource = room.modelSource;
     if (room.botMatch) botMatch = { ...botMatch, ...room.botMatch };
     if (!finished) document.getElementById('end-modal').style.display = 'none';
-    refreshRoleControls();
-    refreshActorsUI();
-    updateUI(room.teams);
-    draw();
+    refreshRoleControls(); refreshActorsUI(); updateUI(room.teams); draw();
   }
 
   socket.on('assigned', ({ color, myName: serverName, room }) => {
     myColor = color;
-    if (serverName) {
-      myName = serverName;
-      document.getElementById('ingame-name-input').value = serverName;
-    }
+    if (serverName) { myName = serverName; document.getElementById('ingame-name-input').value = serverName; }
     applyRoomData(room);
   });
 
@@ -769,8 +406,7 @@
     latestStatus = status;
     if (status.modelSource) modelSource = status.modelSource;
     if (status.botMatch) botMatch = { ...botMatch, ...status.botMatch };
-    const me = [...(status.blackMembers || []), ...(status.whiteMembers || []), ...(status.spectatorMembers || [])]
-      .find(m => m.id === socket.id);
+    const me = [...(status.blackMembers || []), ...(status.whiteMembers || []), ...(status.spectatorMembers || [])].find(m => m.id === socket.id);
     if (me) myName = me.name;
     refreshRoleControls();
   });
@@ -781,8 +417,7 @@
     if (typeof fin === 'boolean') finished = fin;
     if (ms) modelSource = ms;
     if (bm) botMatch = { ...botMatch, ...bm };
-    updateUI(teams);
-    refreshActionControls();
+    updateUI(teams); refreshActionControls();
   });
 
   socket.on('boardUpdated', (data) => {
@@ -791,9 +426,7 @@
     if (data.lastMoveInfo) {
       const teamLabel = data.lastMoveInfo.color === 1 ? '黒' : '白';
       const src = data.lastMoveInfo.modelSource ? `[${data.lastMoveInfo.modelSource}]` : '';
-      showMessage(data.lastMoveInfo.isPass
-        ? `${teamLabel}: ${data.lastMoveInfo.name} がパス ${src}`
-        : `${teamLabel}: ${data.lastMoveInfo.name} が着手 ${src}`);
+      showMessage(data.lastMoveInfo.isPass ? `${teamLabel}: ${data.lastMoveInfo.name} がパス ${src}` : `${teamLabel}: ${data.lastMoveInfo.name} が着手 ${src}`);
     }
   });
 
@@ -802,16 +435,19 @@
     openEndModal(data.score, data.reason || data.endReason);
   });
 
-  socket.on('errorMsg', (msg) => showMessage(msg));
+  socket.on('deadStonesUpdated', ({ deadKeys: keys, score }) => {
+    deadKeys = new Set(keys || []);
+    latestScore = score;
+    draw();
+    showMessage(`死石更新: 黒 ${score.blackScore} - 白 ${score.whiteScore} (${score.winner})`);
+  });
 
   function updateUI(teams) {
     if (!teams) return;
     const isMobile = window.matchMedia('(max-width: 780px)').matches;
     for (const tId of [1, 2]) {
-      const t = teams[tId];
-      if (!t) continue;
-      const panel = document.getElementById(`panel-${tId}`);
-      panel.classList.toggle('genki', t.isGenki);
+      const t = teams[tId]; if (!t) continue;
+      document.getElementById(`panel-${tId}`).classList.toggle('genki', t.isGenki);
       document.getElementById(`stamina-${tId}`).textContent = t.stamina;
       document.getElementById(`cap-${tId}`).textContent = captures[tId] ?? 0;
       const interval = t.isGenki ? 4000 : 5000;
@@ -822,23 +458,16 @@
     }
   }
 
-  function getStarPoints(n) {
-    if (n === 9) return [2, 4, 6];
-    if (n === 13) return [3, 6, 9];
-    return [3, 9, 15];
-  }
+  function getStarPoints(n) { return n === 9 ? [2, 4, 6] : n === 13 ? [3, 6, 9] : [3, 9, 15]; }
 
   function draw() {
-    ctx.fillStyle = '#dcb35c';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#000';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = '#dcb35c'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
     for (let i = 0; i < size; i++) {
       ctx.beginPath(); ctx.moveTo(padding, padding + i * cellH); ctx.lineTo(canvas.width - padding, padding + i * cellH); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(padding + i * cellW, padding); ctx.lineTo(padding + i * cellW, canvas.height - padding); ctx.stroke();
     }
-    const stars = getStarPoints(size);
-    ctx.fillStyle = '#000';
+    const stars = getStarPoints(size); ctx.fillStyle = '#000';
     for (const x of stars) for (const y of stars) {
       ctx.beginPath(); ctx.arc(padding + x * cellW, padding + y * cellH, size === 9 ? 4 : 3.5, 0, Math.PI * 2); ctx.fill();
     }
@@ -848,6 +477,17 @@
       ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.fillStyle = board[y][x] === 1 ? '#111' : '#fff'; ctx.fill();
       ctx.strokeStyle = '#333'; ctx.stroke();
+
+      const isDead = deadKeys.has(`${x},${y}`);
+      if (isDead) {
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx - radius * 0.55, cy - radius * 0.55); ctx.lineTo(cx + radius * 0.55, cy + radius * 0.55);
+        ctx.moveTo(cx + radius * 0.55, cy - radius * 0.55); ctx.lineTo(cx - radius * 0.55, cy + radius * 0.55);
+        ctx.stroke(); ctx.lineWidth = 1;
+        continue;
+      }
+
       const isLast = (lastMoves[1] && lastMoves[1].x === x && lastMoves[1].y === y) ||
                      (lastMoves[2] && lastMoves[2].x === x && lastMoves[2].y === y);
       if (isLast) {
@@ -859,42 +499,43 @@
 
   canvas.addEventListener('click', (e) => {
     initAudio();
-    if (finished || botMatch.enabled || (myColor !== 1 && myColor !== 2)) return;
     const rect = canvas.getBoundingClientRect();
     const clickX = (e.clientX - rect.left) * (canvas.width / rect.width);
     const clickY = (e.clientY - rect.top) * (canvas.height / rect.height);
     const x = Math.round((clickX - padding) / cellW);
     const y = Math.round((clickY - padding) / cellH);
-    if (x >= 0 && x < size && y >= 0 && y < size) socket.emit('playMove', { x, y });
+    if (x < 0 || x >= size || y < 0 || y >= size) return;
+
+    if (finished) {
+      if (!board[y] || board[y][x] === 0) return;
+      const key = `${x},${y}`;
+      if (deadKeys.has(key)) deadKeys.delete(key);
+      else deadKeys.add(key);
+      draw();
+      socket.emit('recalcDeadStones', { deadKeys: [...deadKeys] });
+      return;
+    }
+
+    if (botMatch.enabled || (myColor !== 1 && myColor !== 2)) return;
+    socket.emit('playMove', { x, y });
   });
 
   document.getElementById('pass-btn').addEventListener('click', () => socket.emit('passMove'));
-  document.getElementById('watch-bot-btn').addEventListener('click', () => {
-    initAudio();
-    socket.emit('startBotVsBot', { intervalMs: Number(document.getElementById('bot-speed-select').value) });
-  });
-  document.getElementById('pause-bot-btn').addEventListener('click', () => {
-    socket.emit('setBotMatchPaused', { paused: !botMatch.paused });
-  });
-  document.getElementById('bot-speed-select').addEventListener('change', (e) => {
-    socket.emit('setBotMatchSpeed', { intervalMs: Number(e.target.value) });
-  });
+  document.getElementById('score-modal-btn').addEventListener('click', () => openEndModal(latestScore, endReason));
+  document.getElementById('watch-bot-btn').addEventListener('click', () => { initAudio(); socket.emit('startBotVsBot', { intervalMs: Number(document.getElementById('bot-speed-select').value) }); });
+  document.getElementById('pause-bot-btn').addEventListener('click', () => socket.emit('setBotMatchPaused', { paused: !botMatch.paused }));
+  document.getElementById('bot-speed-select').addEventListener('change', (e) => socket.emit('setBotMatchSpeed', { intervalMs: Number(e.target.value) }));
 
-  function triggerRematch() {
-    document.getElementById('end-modal').style.display = 'none';
-    socket.emit('rematchGame');
-  }
+  function triggerRematch() { deadKeys.clear(); document.getElementById('end-modal').style.display = 'none'; socket.emit('rematchGame'); }
   document.getElementById('rematch-btn').addEventListener('click', triggerRematch);
   document.getElementById('modal-rematch-btn').addEventListener('click', triggerRematch);
-  document.getElementById('modal-close-btn').addEventListener('click', () => {
-    document.getElementById('end-modal').style.display = 'none';
-  });
+  document.getElementById('modal-close-btn').addEventListener('click', () => { document.getElementById('end-modal').style.display = 'none'; });
 
   document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('switchRole', 1));
   document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('switchRole', 2));
   document.getElementById('leave-seat-btn').addEventListener('click', () => socket.emit('switchRole', 0));
   document.getElementById('bot-btn').addEventListener('click', () => socket.emit('toggleBot'));
-  document.getElementById('reset-btn').addEventListener('click', () => socket.emit('resetGame'));
+  document.getElementById('reset-btn').addEventListener('click', () => { deadKeys.clear(); socket.emit('resetGame'); });
 </script>
 </body>
 </html>
