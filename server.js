@@ -360,19 +360,26 @@ function isOwnEye(board, boardSize, x, y, color) {
   return diagEnemy <= (diagTotal >= 3 ? 1 : 0);
 }
 
-function calcAreaScoreKomi0(board, boardSize) {
-  let blackStones = 0, whiteStones = 0;
-  for (let y = 0; y < boardSize; y++) {
-    for (let x = 0; x < boardSize; x++) {
-      if (board[y][x] === 1) blackStones++;
-      else if (board[y][x] === 2) whiteStones++;
-    }
-  }
+function calcAreaScoreKomi0(board, boardSize, deadSet = new Set()) {
+  let blackStones = 0, whiteStones = 0, deadBlack = 0, deadWhite = 0;
+  const effectiveBoard = board.map((row, y) =>
+    row.map((v, x) => {
+      if (deadSet.has(`${x},${y}`)) {
+        if (v === 1) deadBlack++;
+        if (v === 2) deadWhite++;
+        return 0;
+      }
+      if (v === 1) blackStones++;
+      else if (v === 2) whiteStones++;
+      return v;
+    })
+  );
+
   let terrB = 0, terrW = 0;
   const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
-      if (board[y][x] !== 0 || visited[y][x]) continue;
+      if (effectiveBoard[y][x] !== 0 || visited[y][x]) continue;
       const queue = [[x, y]];
       visited[y][x] = true;
       let area = 0;
@@ -383,7 +390,7 @@ function calcAreaScoreKomi0(board, boardSize) {
         for (const [dx, dy] of DIRS) {
           const nx = cx + dx, ny = cy + dy;
           if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
-          const v = board[ny][nx];
+          const v = effectiveBoard[ny][nx];
           if (v === 0 && !visited[ny][nx]) {
             visited[ny][nx] = true;
             queue.push([nx, ny]);
@@ -398,11 +405,15 @@ function calcAreaScoreKomi0(board, boardSize) {
       }
     }
   }
+
   const blackScore = blackStones + terrB;
   const whiteScore = whiteStones + terrW + KOMI;
   const margin = blackScore - whiteScore;
   const winner = margin > 0 ? '黒勝ち' : margin < 0 ? '白勝ち' : '引き分け';
-  return { blackStones, whiteStones, terrB, terrW, komi: KOMI, blackScore, whiteScore, margin, winner };
+  return {
+    blackStones, whiteStones, deadBlack, deadWhite,
+    terrB, terrW, komi: KOMI, blackScore, whiteScore, margin, winner
+  };
 }
 
 function evaluateBoardTactical(board, boardSize, color) {
@@ -494,6 +505,7 @@ function createRoomState(boardSize = SIZE) {
     consecutivePasses: 0,
     finished: false,
     endReason: '',
+    deadKeys: [],
     score: null,
     lastModelSource: 'NONE',
     botMatch: { enabled: false, paused: false, intervalMs: 400, acc: 0, turn: 1 },
@@ -520,6 +532,7 @@ function resetRoomBoard(room, boardSize = null) {
   room.consecutivePasses = 0;
   room.finished = false;
   room.endReason = '';
+  room.deadKeys = [];
   room.score = null;
   room.botMatch.acc = 0;
   room.botMatch.turn = 1;
@@ -570,6 +583,7 @@ function serializeRoomSnapshot(room) {
     consecutivePasses: room.consecutivePasses,
     finished: room.finished,
     endReason: room.endReason,
+    deadKeys: room.deadKeys || [],
     score: room.score,
     modelSource: room.lastModelSource,
     botMatch: {
@@ -613,8 +627,9 @@ function finishRoomKomi0(roomId, reason) {
   const room = rooms[roomId]; if (!room || room.finished) return;
   room.finished = true;
   room.endReason = reason;
+  room.deadKeys = [];
   room.botMatch.enabled = false;
-  room.score = calcAreaScoreKomi0(room.board, room.boardSize);
+  room.score = calcAreaScoreKomi0(room.board, room.boardSize, new Set());
   io.to(roomId).emit('gameFinished', {
     ...serializeRoomSnapshot(room),
     reason
@@ -1024,6 +1039,25 @@ io.on('connection', (socket) => {
       ...serializeRoomSnapshot(room),
       capturedCount: 0,
       lastMoveInfo: { color, name: actorName, isPass: true, modelSource: room.lastModelSource }
+    });
+  });
+
+  socket.on('recalcDeadStones', ({ deadKeys = [] } = {}) => {
+    const room = rooms[socket.roomId];
+    if (!room || !room.finished) return;
+    const valid = new Set();
+    for (const key of Array.isArray(deadKeys) ? deadKeys : []) {
+      const parts = String(key).split(',');
+      const x = Number(parts[0]), y = Number(parts[1]);
+      if (Number.isInteger(x) && Number.isInteger(y) && y >= 0 && y < room.boardSize && x >= 0 && x < room.boardSize && room.board[y][x] !== 0) {
+        valid.add(`${x},${y}`);
+      }
+    }
+    room.deadKeys = [...valid];
+    room.score = calcAreaScoreKomi0(room.board, room.boardSize, valid);
+    io.to(socket.roomId).emit('deadStonesUpdated', {
+      deadKeys: room.deadKeys,
+      score: room.score
     });
   });
 
