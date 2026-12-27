@@ -780,16 +780,12 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   return pool[0];
 }
 
-function shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount) {
+function shouldSkipMoveForTerritoryAndStamina(chosen, team, occupiedCount) {
   if (!chosen) return true;
   if (chosen.capturedCount > 0) return false;
   if (occupiedCount < 4) return false;
-  // 自分の地を減らす手・眼潰しは原則打たない
   if (chosen.ownEye || chosen.isMyTerritory || chosen.myTerrDelta < 0) return true;
-  // 死活も地も伸びないときは貯める（スタミナ8以上かつ相手より余裕があるときだけ例外）
-  const gainsValue = chosen.lifeDelta > 0 || chosen.terrDelta > 0;
-  if (!gainsValue && !(team.stamina >= 8 && team.stamina > oppTeam.stamina + 1)) return true;
-  // スタミナが5未満なら温存
+  if (chosen.lifeDelta <= 0 && chosen.terrDelta <= 0) return true;
   if (team.stamina < 5 && chosen.terrDelta < 2 && chosen.lifeDelta < 6) return true;
   return false;
 }
@@ -804,9 +800,7 @@ function stepRealtimeBotAction(roomId) {
     return;
   }
 
-  const oppColor = botColor === 1 ? 2 : 1;
   const team = room.teams[botColor];
-  const oppTeam = room.teams[oppColor];
   if (team.stamina < 1) return;
 
   const pred = runRealtimeBotInference(room, botColor);
@@ -818,7 +812,7 @@ function stepRealtimeBotAction(roomId) {
   }
 
   const occupiedCount = room.board.flat().filter(Boolean).length;
-  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount)) return;
+  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, occupiedCount)) return;
 
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
@@ -865,7 +859,27 @@ function stepBotVsBotAction(roomId) {
   }
 
   const occupiedCount = room.board.flat().filter(Boolean).length;
-  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount)) {
+  const bothStaminaFull =
+    room.teams[1].stamina >= MAX_STAMINA &&
+    room.teams[2].stamina >= MAX_STAMINA;
+
+  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, occupiedCount)) {
+    if (bothStaminaFull) {
+      room.consecutivePasses += 1;
+      room.lastActors[turn] = `${actorName}(満タンパス)`;
+      if (room.consecutivePasses >= 2) {
+        finishRoomKomi0(roomId, '双方スタミナ10でパス（コミ0）');
+        return;
+      }
+      room.botMatch.turn = opp;
+      io.to(roomId).emit('boardUpdated', {
+        ...serializeRoomSnapshot(room),
+        capturedCount: 0,
+        lastMoveInfo: { color: turn, name: actorName, isPass: true, modelSource }
+      });
+      return;
+    }
+
     room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/地維持)`;
     room.botMatch.turn = opp;
     return;
