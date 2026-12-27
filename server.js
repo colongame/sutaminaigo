@@ -365,9 +365,10 @@ function isOwnEye(board, boardSize, x, y, color) {
   return classifyPointEye(board, boardSize, x, y, color) === 'true';
 }
 
-function computeTerritoryOwnerMap(board, boardSize) {
+function computeTerritoryStats(board, boardSize) {
   const owner = Array.from({ length: boardSize }, () => Array(boardSize).fill(0));
   const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+  const terr = { 1: 0, 2: 0 };
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
       if (board[y][x] !== 0 || visited[y][x]) continue;
@@ -392,11 +393,12 @@ function computeTerritoryOwnerMap(board, boardSize) {
       }
       if (border.size === 1) {
         const c = [...border][0];
+        terr[c] += region.length;
         for (const [rx, ry] of region) owner[ry][rx] = c;
       }
     }
   }
-  return owner;
+  return { owner, terr };
 }
 
 function evaluateLifeAndDeath(board, boardSize, color) {
@@ -446,44 +448,14 @@ function calcAreaScoreKomi0(board, boardSize, deadSet = new Set()) {
     })
   );
 
-  let terrB = 0, terrW = 0;
-  const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
-  for (let y = 0; y < boardSize; y++) {
-    for (let x = 0; x < boardSize; x++) {
-      if (effectiveBoard[y][x] !== 0 || visited[y][x]) continue;
-      const queue = [[x, y]];
-      visited[y][x] = true;
-      let area = 0;
-      const border = new Set();
-      while (queue.length > 0) {
-        const [cx, cy] = queue.shift();
-        area++;
-        for (const [dx, dy] of DIRS) {
-          const nx = cx + dx, ny = cy + dy;
-          if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
-          const v = effectiveBoard[ny][nx];
-          if (v === 0 && !visited[ny][nx]) {
-            visited[ny][nx] = true;
-            queue.push([nx, ny]);
-          } else if (v !== 0) {
-            border.add(v);
-          }
-        }
-      }
-      if (border.size === 1) {
-        if (border.has(1)) terrB += area;
-        else if (border.has(2)) terrW += area;
-      }
-    }
-  }
-
-  const blackScore = blackStones + terrB;
-  const whiteScore = whiteStones + terrW + KOMI;
+  const { terr } = computeTerritoryStats(effectiveBoard, boardSize);
+  const blackScore = blackStones + terr[1];
+  const whiteScore = whiteStones + terr[2] + KOMI;
   const margin = blackScore - whiteScore;
   const winner = margin > 0 ? '黒勝ち' : margin < 0 ? '白勝ち' : '引き分け';
   return {
     blackStones, whiteStones, deadBlack, deadWhite,
-    terrB, terrW, komi: KOMI, blackScore, whiteScore, margin, winner
+    terrB: terr[1], terrW: terr[2], komi: KOMI, blackScore, whiteScore, margin, winner
   };
 }
 
@@ -742,7 +714,9 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 81 : 64);
   const baseLifeScore = evaluateLifeAndDeath(room.board, size, turn);
   const currentRisk = calcOppCaptureRisk(room.board, size, opp);
-  const terrOwner = computeTerritoryOwnerMap(room.board, size);
+  const baseTerrStats = computeTerritoryStats(room.board, size);
+  const baseMyTerr = baseTerrStats.terr[turn];
+  const baseOppTerr = baseTerrStats.terr[opp];
 
   const safeMoves = [];
   const fallbackMoves = [];
@@ -751,7 +725,12 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
     const sim = simulateBoardMove(room.board, size, x, y, turn, room.recentBoards);
     if (!sim) continue;
 
-    const isMyTerritory = sim.capturedCount === 0 && terrOwner[y][x] === turn;
+    const nextTerrStats = computeTerritoryStats(sim.nextBoard, size);
+    const myTerrDelta = nextTerrStats.terr[turn] - baseMyTerr;
+    const oppTerrDelta = nextTerrStats.terr[opp] - baseOppTerr;
+    const terrDelta = myTerrDelta - oppTerrDelta;
+
+    const isMyTerritory = sim.capturedCount === 0 && baseTerrStats.owner[y][x] === turn;
     const ownEye = sim.capturedCount === 0 && isOwnEye(room.board, size, x, y, turn);
     const nextLifeScore = evaluateLifeAndDeath(sim.nextBoard, size, turn);
     const lifeDelta = nextLifeScore - baseLifeScore;
@@ -761,10 +740,12 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
 
     let score =
       lifeDelta +
-      sim.capturedCount * 20.0 -
+      terrDelta * 6.0 +
+      sim.capturedCount * 22.0 -
       ((x - center) ** 2 + (y - center) ** 2) * 0.03;
 
-    if (isMyTerritory) score -= 35.0;
+    if (myTerrDelta < 0 && sim.capturedCount === 0) score += myTerrDelta * 14.0;
+    if (isMyTerritory) score -= 45.0;
     if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 40.0;
     if (minMyLibs === 1 && sim.capturedCount === 0) score -= 35.0;
     if (ownEye) score -= 120.0;
@@ -777,13 +758,15 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
     if (noiseScale > 0) score += (Math.random() - 0.5) * noiseScale;
 
     const entry = {
-      x, y, score, lifeDelta, isMyTerritory, ownEye, riskIncrease, minMyLibs,
+      x, y, score, lifeDelta, myTerrDelta, oppTerrDelta, terrDelta,
+      isMyTerritory, ownEye, riskIncrease, minMyLibs,
       nextBoard: sim.nextBoard, capturedCount: sim.capturedCount
     };
 
     const isSuicidal =
       ownEye ||
       isMyTerritory ||
+      (sim.capturedCount === 0 && myTerrDelta < -2) ||
       (sim.capturedCount === 0 && sim.myLibs === 1) ||
       (sim.capturedCount === 0 && riskIncrease >= 2);
 
@@ -797,6 +780,20 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   return pool[0];
 }
 
+function shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount) {
+  if (!chosen) return true;
+  if (chosen.capturedCount > 0) return false;
+  if (occupiedCount < 4) return false;
+  // 自分の地を減らす手・眼潰しは原則打たない
+  if (chosen.ownEye || chosen.isMyTerritory || chosen.myTerrDelta < 0) return true;
+  // 死活も地も伸びないときは貯める（スタミナ8以上かつ相手より余裕があるときだけ例外）
+  const gainsValue = chosen.lifeDelta > 0 || chosen.terrDelta > 0;
+  if (!gainsValue && !(team.stamina >= 8 && team.stamina > oppTeam.stamina + 1)) return true;
+  // スタミナが5未満なら温存
+  if (team.stamina < 5 && chosen.terrDelta < 2 && chosen.lifeDelta < 6) return true;
+  return false;
+}
+
 function stepRealtimeBotAction(roomId) {
   const room = rooms[roomId]; if (!room || room.finished || room.botMatch.enabled) return;
   const botColor = room.teams[1].members.has(REALTIME_BOT_ID) ? 1 : room.teams[2].members.has(REALTIME_BOT_ID) ? 2 : 0;
@@ -807,7 +804,9 @@ function stepRealtimeBotAction(roomId) {
     return;
   }
 
+  const oppColor = botColor === 1 ? 2 : 1;
   const team = room.teams[botColor];
+  const oppTeam = room.teams[oppColor];
   if (team.stamina < 1) return;
 
   const pred = runRealtimeBotInference(room, botColor);
@@ -818,8 +817,8 @@ function stepRealtimeBotAction(roomId) {
     return;
   }
 
-  // スタミナが5未満で捕獲もないときは貯める
-  if (chosen.capturedCount === 0 && team.stamina < 5) return;
+  const occupiedCount = room.board.flat().filter(Boolean).length;
+  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount)) return;
 
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
@@ -841,13 +840,13 @@ function stepBotVsBotAction(roomId) {
   const turn = room.botMatch.turn === 2 ? 2 : 1;
   const opp = turn === 1 ? 2 : 1;
   const team = room.teams[turn];
+  const oppTeam = room.teams[opp];
   const pred = runRealtimeBotInference(room, turn);
   const modelSource = pred ? 'MLP' : 'HEURISTIC';
   room.lastModelSource = modelSource;
 
   const actorName = turn === 1 ? '🤖 AI黒' : '🤖 AI白';
 
-  // 打てる手がなくなったら負け
   if (!hasAnyLegalMove(room.board, room.boardSize, turn, room.recentBoards)) {
     finishRoomByNoMoves(roomId, turn);
     return;
@@ -865,9 +864,9 @@ function stepBotVsBotAction(roomId) {
     return;
   }
 
-  // 捕獲できるか、スタミナが5以上になるまでは貯める
-  if (chosen.capturedCount === 0 && team.stamina < 5) {
-    room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/5)`;
+  const occupiedCount = room.board.flat().filter(Boolean).length;
+  if (shouldSkipMoveForTerritoryAndStamina(chosen, team, oppTeam, occupiedCount)) {
+    room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/地維持)`;
     room.botMatch.turn = opp;
     return;
   }
