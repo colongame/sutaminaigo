@@ -488,6 +488,30 @@ function simulateBoardMove(board, boardSize, x, y, color, recentBoards = null) {
   return { nextBoard, capturedCount, myLibs: myGroup.liberties };
 }
 
+function calcOppCaptureRisk(board, boardSize, oppColor) {
+  let maxCaptured = 0;
+  const candCoords = buildCandidateCoords(board, boardSize, oppColor, 28);
+  for (const [x, y] of candCoords) {
+    const sim = simulateBoardMove(board, boardSize, x, y, oppColor, null);
+    if (sim && sim.capturedCount > maxCaptured) maxCaptured = sim.capturedCount;
+  }
+  return maxCaptured;
+}
+
+function getMinGroupLibsForColor(board, boardSize, color) {
+  const seen = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+  let minLibs = Infinity;
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== color || seen[y][x]) continue;
+      const g = getGroupAndLibertiesGeneric(board, boardSize, x, y);
+      for (const [sx, sy] of g.stones) seen[sy][sx] = true;
+      if (g.liberties < minLibs) minLibs = g.liberties;
+    }
+  }
+  return minLibs === Infinity ? 4 : minLibs;
+}
+
 // ===== 1. リアルタイム囲碁 =====
 const MAX_STAMINA = 10, NORMAL_INTERVAL = 5000, GENKI_INTERVAL = 4000, GENKI_THRESHOLD = 6000;
 const rooms = {};
@@ -508,7 +532,7 @@ function createRoomState(boardSize = SIZE) {
     deadKeys: [],
     score: null,
     lastModelSource: 'NONE',
-    botMatch: { enabled: false, paused: false, intervalMs: 400, acc: 0, turn: 1, idleTurns: 0 },
+    botMatch: { enabled: false, paused: false, intervalMs: 400, acc: 0, turn: 1 },
     users: {},
     teams: {
       1: { members: new Set(), stamina: 3, chargeProgress: 0, lastPlayTime: now, isGenki: false },
@@ -536,7 +560,6 @@ function resetRoomBoard(room, boardSize = null) {
   room.score = null;
   room.botMatch.acc = 0;
   room.botMatch.turn = 1;
-  room.botMatch.idleTurns = 0;
   room.teams[1].stamina = 3;
   room.teams[1].chargeProgress = 0;
   room.teams[1].lastPlayTime = now;
@@ -566,7 +589,6 @@ function activateBotVsBotMode(room, intervalMs = 400) {
   room.botMatch.intervalMs = Math.max(200, Math.min(2000, Number(intervalMs) || 400));
   room.botMatch.acc = 0;
   room.botMatch.turn = 1;
-  room.botMatch.idleTurns = 0;
 }
 
 function serializeTeams(teams) {
@@ -640,26 +662,59 @@ function finishRoomKomi0(roomId, reason) {
 
 function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   const size = normalizeBoardSize(room.boardSize, SIZE);
+  const opp = turn === 1 ? 2 : 1;
   const center = (size - 1) / 2;
   const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 64 : 48);
-  const legalMoves = [];
+  const currentRisk = calcOppCaptureRisk(room.board, size, opp);
+
+  const safeMoves = [];
+  const fallbackMoves = [];
+
   for (const [x, y] of candCoords) {
     const sim = simulateBoardMove(room.board, size, x, y, turn, room.recentBoards);
     if (!sim) continue;
+
     const ownEye = sim.capturedCount === 0 && isOwnEye(room.board, size, x, y, turn);
-    const tacticalDelta = evaluateBoardTactical(sim.nextBoard, size, turn) - evaluateBoardTactical(room.board, size, turn);
-    let score = tacticalDelta
-      + sim.capturedCount * 9.0
-      - ((x - center) ** 2 + (y - center) ** 2) * 0.04;
-    if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 12.0;
-    if (ownEye) score -= 60.0;
-    if (pred && pred.moveLogits) score += Math.max(-4, Math.min(4, pred.moveLogits[y * size + x])) * 0.12;
+    const nextRisk = calcOppCaptureRisk(sim.nextBoard, size, opp);
+    const riskIncrease = Math.max(0, nextRisk - currentRisk);
+    const minMyLibs = getMinGroupLibsForColor(sim.nextBoard, size, turn);
+
+    const tacticalDelta =
+      evaluateBoardTactical(sim.nextBoard, size, turn) -
+      evaluateBoardTactical(room.board, size, turn);
+
+    let score =
+      tacticalDelta +
+      sim.capturedCount * 12.0 -
+      ((x - center) ** 2 + (y - center) ** 2) * 0.04;
+
+    if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 25.0;
+    if (minMyLibs === 1 && sim.capturedCount === 0) score -= 20.0;
+    if (ownEye) score -= 80.0;
+    if (riskIncrease > 0 && sim.capturedCount < riskIncrease) {
+      score -= riskIncrease * 14.0;
+    }
+    if (pred && pred.moveLogits) {
+      score += Math.max(-3, Math.min(3, pred.moveLogits[y * size + x])) * 0.08;
+    }
     if (noiseScale > 0) score += (Math.random() - 0.5) * noiseScale;
-    legalMoves.push({ x, y, score, tacticalDelta, ownEye, nextBoard: sim.nextBoard, capturedCount: sim.capturedCount });
+
+    const entry = {
+      x, y, score, ownEye, riskIncrease, minMyLibs,
+      nextBoard: sim.nextBoard, capturedCount: sim.capturedCount
+    };
+
+    const isSuicidal =
+      ownEye ||
+      (sim.capturedCount === 0 && sim.myLibs === 1) ||
+      (sim.capturedCount === 0 && riskIncrease >= 2);
+
+    if (!isSuicidal) safeMoves.push(entry);
+    fallbackMoves.push(entry);
   }
-  if (!legalMoves.length) return null;
-  const nonEyeMoves = legalMoves.filter(m => !m.ownEye);
-  const pool = nonEyeMoves.length ? nonEyeMoves : legalMoves;
+
+  const pool = safeMoves.length ? safeMoves : fallbackMoves;
+  if (!pool.length) return null;
   pool.sort((a, b) => b.score - a.score);
   return pool[0];
 }
@@ -668,11 +723,18 @@ function stepRealtimeBotAction(roomId) {
   const room = rooms[roomId]; if (!room || room.finished || room.botMatch.enabled) return;
   const botColor = room.teams[1].members.has(REALTIME_BOT_ID) ? 1 : room.teams[2].members.has(REALTIME_BOT_ID) ? 2 : 0;
   if (!botColor || !room.teams[1].members.size || !room.teams[2].members.size) return;
-  const team = room.teams[botColor]; if (team.stamina < 1) return;
+  const team = room.teams[botColor];
+  if (team.stamina < 1) return;
+
   const pred = runRealtimeBotInference(room, botColor);
   room.lastModelSource = pred ? 'MLP' : 'HEURISTIC';
   const chosen = pickGuardedMove(room, botColor, pred, 0);
   if (!chosen) return;
+
+  // 捕獲・好手・スタミナ6以上のどれかでなければ打たずに貯める
+  const canCaptureNow = chosen.capturedCount > 0;
+  if (!canCaptureNow && chosen.score < 3.0 && team.stamina < 6) return;
+
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
   team.stamina -= 1; team.lastPlayTime = Date.now(); team.isGenki = false;
@@ -687,19 +749,25 @@ function stepRealtimeBotAction(roomId) {
 }
 
 function stepBotVsBotAction(roomId) {
-  const room = rooms[roomId]; if (!room || room.finished || !room.botMatch.enabled || room.botMatch.paused) return;
+  const room = rooms[roomId];
+  if (!room || room.finished || !room.botMatch.enabled || room.botMatch.paused) return;
+
   const turn = room.botMatch.turn === 2 ? 2 : 1;
   const opp = turn === 1 ? 2 : 1;
   const team = room.teams[turn];
-  const oppTeam = room.teams[opp];
-  const size = normalizeBoardSize(room.boardSize, SIZE);
   const pred = runRealtimeBotInference(room, turn);
   const modelSource = pred ? 'MLP' : 'HEURISTIC';
   room.lastModelSource = modelSource;
 
   const actorName = turn === 1 ? '🤖 AI黒' : '🤖 AI白';
-  const occupiedCount = room.board.flat().filter(Boolean).length;
-  const chosen = pickGuardedMove(room, turn, pred, 0.35);
+
+  if (team.stamina < 1) {
+    room.lastActors[turn] = `${actorName}(貯め 0)`;
+    room.botMatch.turn = opp;
+    return;
+  }
+
+  const chosen = pickGuardedMove(room, turn, pred, 0.0);
 
   if (!chosen) {
     room.consecutivePasses += 1;
@@ -717,39 +785,38 @@ function stepBotVsBotAction(roomId) {
     return;
   }
 
-  // スタミナ不足なら貯める（連打・攻め用の溜め）
-  const urgentAttack = chosen.capturedCount > 0 || chosen.tacticalDelta >= 5.0;
-  const shouldSaveStamina =
-    team.stamina < 1 ||
-    (!urgentAttack &&
-      team.stamina < 4 &&
-      oppTeam.stamina <= team.stamina + 1 &&
-      occupiedCount > 2 &&
-      room.botMatch.idleTurns < 4);
+  // 0.4秒ごとに悪い手・自爆を打つのを禁止するゲート
+  const canCaptureNow = chosen.capturedCount > 0;
+  const isSuicidal = chosen.ownEye || (!canCaptureNow && chosen.score < -5.0);
+  const isGoodMove = chosen.score >= 3.0;
+  const isStaminaFull = team.stamina >= 6;
 
-  if (shouldSaveStamina) {
-    room.botMatch.idleTurns += 1;
-    room.lastActors[turn] = `${actorName}(貯め ${team.stamina})`;
+  if (isSuicidal && !canCaptureNow) {
+    room.lastActors[turn] = `${actorName}(自爆回避・貯め ${team.stamina})`;
     room.botMatch.turn = opp;
-    console.log(`[AI-MATCH] room=${roomId} turn=${turn} SAVE stam=${team.stamina} opp=${oppTeam.stamina} model=${modelSource}`);
     return;
   }
 
-  // 溜めたスタミナで連打できるときは同じ手番を継続する余地を作る
-  const burstCombo = team.stamina >= 5 && urgentAttack && Math.random() < 0.55;
-  room.botMatch.idleTurns = 0;
+  if (!canCaptureNow && !isGoodMove && !isStaminaFull) {
+    room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/6)`;
+    room.botMatch.turn = opp;
+    return;
+  }
+
   room.consecutivePasses = 0;
   team.stamina = Math.max(0, team.stamina - 1);
   team.lastPlayTime = Date.now();
   team.isGenki = false;
-  room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
+  room.recentBoards.push(JSON.stringify(room.board));
+  if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard;
   room.captures[turn] += chosen.capturedCount;
   room.lastMoves[turn] = { x: chosen.x, y: chosen.y };
-  room.lastActors[turn] = burstCombo ? `${actorName}(連打!)` : actorName;
+  room.lastActors[turn] = canCaptureNow ? `${actorName}(捕獲!)` : actorName;
+
+  const burstCombo = team.stamina >= 4 && canCaptureNow;
   room.botMatch.turn = burstCombo ? turn : opp;
 
-  console.log(`[AI-MATCH] room=${roomId} turn=${turn} (${chosen.x},${chosen.y}) cap=${chosen.capturedCount} stam=${team.stamina} model=${modelSource}`);
   io.to(roomId).emit('boardUpdated', {
     ...serializeRoomSnapshot(room),
     capturedCount: chosen.capturedCount,
@@ -1154,7 +1221,6 @@ io.on('connection', (socket) => {
     broadcastRoomStatus(socket.roomId);
   });
 
-  // --- カード囲碁（元コード維持） ---
   socket.on('cardJoinRoom', ({ roomId, playerName, preferredRole = 'auto', settings = {} }) => {
     if (!roomId) return;
     socket.join(`card_${roomId}`); socket.cardRoomId = roomId;
