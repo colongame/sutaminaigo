@@ -15,6 +15,7 @@ const REALTIME_BOT_ID = 'BOT_REALTIME_AI';
 const CARD_BOT_ID = 'BOT_CARD_AI';
 const SUPPORTED_BOARD_SIZES = new Set([9, 13, 19]);
 const SIZE = 19;
+const KOMI = 0;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const NEXT_CARD_MAP = { 1: 3, 2: 2, 3: 1 };
 const SKILL_POOL = ['destroy', 'agehama', 'move', 'shield', 'swap'];
@@ -53,6 +54,10 @@ function loadOptionalJsonModel(filenames, label, envVarName = 'GO_BOT_MODEL_PATH
         console.log(`${label} 読み込み完了: ${p}`);
         return parsed;
       }
+      if (parsed && Array.isArray(parsed.W1) && Array.isArray(parsed.W2)) {
+        console.log(`${label} (MLP JSON) 読み込み完了: ${p}`);
+        return parsed;
+      }
     } catch (e) {
       console.warn(`${label} 読込失敗 (${p}): ${e.message}`);
     }
@@ -63,7 +68,13 @@ function loadOptionalJsonModel(filenames, label, envVarName = 'GO_BOT_MODEL_PATH
 
 const realtimeBotModel = loadOptionalJsonModel('realtime_go_bot_lite.json', '軽量リアルタイム囲碁AIモデル(19路)');
 const realtimeBotModel9 = loadOptionalJsonModel(
-  ['realtime_go_bot_9.json', 'realtime_go_bot_lite_9.json', 'realtime_go_bot_9_best.json'],
+  [
+    'stamina_go_3eye_trained.json',
+    'stamina_go_area_trained.json',
+    'realtime_go_bot_9.json',
+    'realtime_go_bot_lite_9.json',
+    'realtime_go_bot_9_best.json',
+  ],
   '軽量リアルタイム囲碁AIモデル(9路)',
   'GO_BOT_9_MODEL_PATH'
 );
@@ -110,19 +121,65 @@ function conv2dRelu(input, weight, bias) {
 }
 
 function getRealtimeModelForSize(size) {
-  if (size === 9 && realtimeBotModel9 && realtimeBotModel9.weights) return realtimeBotModel9;
-  if (realtimeBotModel && realtimeBotModel.weights) {
-    if (!realtimeBotModel.board_size || realtimeBotModel.board_size === size) return realtimeBotModel;
+  if (size === 9 && realtimeBotModel9) return realtimeBotModel9;
+  if (realtimeBotModel && (!realtimeBotModel.board_size || realtimeBotModel.board_size === size)) {
+    return realtimeBotModel;
   }
   return null;
+}
+
+function runMlpPolicyInference(model, room, botColor) {
+  const size = normalizeBoardSize(room.boardSize, SIZE);
+  const cells = size * size;
+  if (!model || !Array.isArray(model.W1) || !Array.isArray(model.W2)) return null;
+  const inDim = model.W1[0].length;
+  const hDim = model.W1.length;
+  const opp = botColor === 1 ? 2 : 1;
+  const signTurn = botColor === 1 ? 1 : -1;
+  const maxStam = Number(model.max_stamina) || MAX_STAMINA;
+
+  const x = new Float32Array(inDim);
+  for (let y = 0; y < size; y++) {
+    for (let xIdx = 0; xIdx < size; xIdx++) {
+      const idx = y * size + xIdx;
+      if (idx >= cells) break;
+      const c = room.board[y][xIdx];
+      const signedBoard = c === 0 ? 0 : (c === 1 ? 1 : -1);
+      x[idx] = signedBoard * signTurn;
+    }
+  }
+  if (inDim > cells) x[cells] = signTurn;
+  if (inDim > cells + 1) x[cells + 1] = room.teams[botColor].stamina / maxStam;
+  if (inDim > cells + 2) x[cells + 2] = room.teams[opp].stamina / maxStam;
+
+  const h = new Float32Array(hDim);
+  for (let i = 0; i < hDim; i++) {
+    let s = model.b1 ? model.b1[i] : 0;
+    const row = model.W1[i];
+    for (let j = 0; j < Math.min(inDim, row.length); j++) s += row[j] * x[j];
+    h[i] = s > 0 ? s : 0;
+  }
+  const outDim = model.W2.length;
+  const logits = new Float32Array(outDim);
+  for (let a = 0; a < outDim; a++) {
+    let s = model.b2 ? model.b2[a] : 0;
+    const row = model.W2[a];
+    for (let i = 0; i < hDim; i++) s += row[i] * h[i];
+    logits[a] = s;
+  }
+  const passLogit = outDim > cells ? logits[cells] : -999;
+  return { moveLogits: logits.subarray(0, cells), waitScore: passLogit };
 }
 
 function runRealtimeBotInference(room, botColor) {
   const size = normalizeBoardSize(room.boardSize, SIZE);
   const model = getRealtimeModelForSize(size);
-  if (!model || !model.weights) return null;
+  if (!model) return null;
+  if (Array.isArray(model.W1) && Array.isArray(model.W2)) {
+    return runMlpPolicyInference(model, room, botColor);
+  }
   const w = model.weights;
-  if (!w['conv1.weight'] || !w['conv2.weight'] || !w['move_conv.weight']) return null;
+  if (!w || !w['conv1.weight'] || !w['conv2.weight'] || !w['move_conv.weight']) return null;
 
   const expectedInCh = Number(model.in_ch) || w['conv1.weight'][0].length;
   const opp = botColor === 1 ? 2 : 1;
@@ -280,6 +337,53 @@ function getGroupAndLibertiesGeneric(targetBoard, boardSize, startX, startY) {
   return { stones, liberties: liberties.size };
 }
 
+function calcAreaScoreKomi0(board, boardSize) {
+  let blackStones = 0;
+  let whiteStones = 0;
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] === 1) blackStones++;
+      else if (board[y][x] === 2) whiteStones++;
+    }
+  }
+  let terrB = 0;
+  let terrW = 0;
+  const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== 0 || visited[y][x]) continue;
+      const queue = [[x, y]];
+      visited[y][x] = true;
+      let area = 0;
+      const border = new Set();
+      while (queue.length > 0) {
+        const [cx, cy] = queue.shift();
+        area++;
+        for (const [dx, dy] of DIRS) {
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
+          const v = board[ny][nx];
+          if (v === 0 && !visited[ny][nx]) {
+            visited[ny][nx] = true;
+            queue.push([nx, ny]);
+          } else if (v !== 0) {
+            border.add(v);
+          }
+        }
+      }
+      if (border.size === 1) {
+        if (border.has(1)) terrB += area;
+        else if (border.has(2)) terrW += area;
+      }
+    }
+  }
+  const blackScore = blackStones + terrB;
+  const whiteScore = whiteStones + terrW + KOMI;
+  const margin = blackScore - whiteScore;
+  const winner = margin > 0 ? '黒勝ち' : margin < 0 ? '白勝ち' : '引き分け';
+  return { blackStones, whiteStones, terrB, terrW, komi: KOMI, blackScore, whiteScore, margin, winner };
+}
+
 function evaluateBoardTactical(board, boardSize, color) {
   const opp = color === 1 ? 2 : 1;
   let myStones = 0, oppStones = 0, myAtariPenalty = 0, oppAtariBonus = 0;
@@ -363,20 +467,75 @@ function createRoomState(boardSize = SIZE) {
   return {
     boardSize: size,
     board: Array.from({ length: size }, () => Array(size).fill(0)),
-    captures: { 1: 0, 2: 0 }, recentBoards: [], lastMoves: { 1: null, 2: null }, lastActors: { 1: null, 2: null },
+    captures: { 1: 0, 2: 0 },
+    recentBoards: [],
+    lastMoves: { 1: null, 2: null },
+    lastActors: { 1: null, 2: null },
+    consecutivePasses: 0,
+    finished: false,
+    endReason: '',
+    score: null,
+    botMatch: { enabled: false, paused: false, intervalMs: 400, acc: 0, turn: 1 },
     users: {},
     teams: {
       1: { members: new Set(), stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false },
       2: { members: new Set(), stamina: 2, chargeProgress: 0, lastPlayTime: now, isGenki: false }
     },
-    spectators: new Set(), lastTick: now, botThinkAcc: 0
+    spectators: new Set(),
+    lastTick: now,
+    botThinkAcc: 0
   };
+}
+
+function resetRoomBoard(room, boardSize = null) {
+  const size = normalizeBoardSize(boardSize || room.boardSize, SIZE);
+  const now = Date.now();
+  room.boardSize = size;
+  room.board = Array.from({ length: size }, () => Array(size).fill(0));
+  room.captures = { 1: 0, 2: 0 };
+  room.recentBoards = [];
+  room.lastMoves = { 1: null, 2: null };
+  room.lastActors = { 1: null, 2: null };
+  room.consecutivePasses = 0;
+  room.finished = false;
+  room.endReason = '';
+  room.score = null;
+  room.botMatch.acc = 0;
+  room.botMatch.turn = 1;
+  room.teams[1].stamina = 2;
+  room.teams[1].chargeProgress = 0;
+  room.teams[1].lastPlayTime = now;
+  room.teams[1].isGenki = false;
+  room.teams[2].stamina = 2;
+  room.teams[2].chargeProgress = 0;
+  room.teams[2].lastPlayTime = now;
+  room.teams[2].isGenki = false;
 }
 
 function serializeTeams(teams) {
   return {
     1: { count: teams[1].members.size, stamina: teams[1].stamina, chargeProgress: teams[1].chargeProgress, isGenki: teams[1].isGenki },
     2: { count: teams[2].members.size, stamina: teams[2].stamina, chargeProgress: teams[2].chargeProgress, isGenki: teams[2].isGenki }
+  };
+}
+function serializeRoomSnapshot(room) {
+  return {
+    boardSize: room.boardSize,
+    board: room.board,
+    captures: room.captures,
+    lastMoves: room.lastMoves,
+    lastActors: room.lastActors,
+    consecutivePasses: room.consecutivePasses,
+    finished: room.finished,
+    endReason: room.endReason,
+    score: room.score,
+    botMatch: {
+      enabled: room.botMatch.enabled,
+      paused: room.botMatch.paused,
+      intervalMs: room.botMatch.intervalMs,
+      turn: room.botMatch.turn
+    },
+    teams: serializeTeams(room.teams)
   };
 }
 function getMemberList(room, setObj) {
@@ -390,7 +549,13 @@ function broadcastRoomStatus(roomId) {
   io.to(roomId).emit('playerStatus', {
     boardSize: room.boardSize || SIZE,
     blackCount: blackMembers.length, whiteCount: whiteMembers.length, spectatorCount: spectatorMembers.length,
-    blackMembers, whiteMembers, spectatorMembers
+    blackMembers, whiteMembers, spectatorMembers,
+    botMatch: {
+      enabled: room.botMatch.enabled,
+      paused: room.botMatch.paused,
+      intervalMs: room.botMatch.intervalMs,
+      turn: room.botMatch.turn
+    }
   });
 }
 function removeFromAllRoles(room, socketId) {
@@ -400,14 +565,26 @@ function getSocketTeam(room, socketId) {
   return room.teams[1].members.has(socketId) ? 1 : room.teams[2].members.has(socketId) ? 2 : 0;
 }
 
+function finishRoomKomi0(roomId, reason) {
+  const room = rooms[roomId]; if (!room || room.finished) return;
+  room.finished = true;
+  room.endReason = reason;
+  room.botMatch.enabled = false;
+  room.score = calcAreaScoreKomi0(room.board, room.boardSize);
+  io.to(roomId).emit('gameFinished', {
+    ...serializeRoomSnapshot(room),
+    reason
+  });
+}
+
 function stepRealtimeBotAction(roomId) {
-  const room = rooms[roomId]; if (!room) return;
+  const room = rooms[roomId]; if (!room || room.finished) return;
   const botColor = room.teams[1].members.has(REALTIME_BOT_ID) ? 1 : room.teams[2].members.has(REALTIME_BOT_ID) ? 2 : 0;
   if (!botColor || !room.teams[1].members.size || !room.teams[2].members.size) return;
   const team = room.teams[botColor]; if (team.stamina < 1) return;
   const size = normalizeBoardSize(room.boardSize, SIZE);
   const pred = runRealtimeBotInference(room, botColor);
-  const opp = botColor === 1 ? 2 : 1, center = (size - 1) / 2;
+  const center = (size - 1) / 2;
   const candCoords = buildCandidateCoords(room.board, size, botColor, size === 9 ? 64 : 48);
   const legalMoves = [];
   for (const [x, y] of candCoords) {
@@ -422,14 +599,68 @@ function stepRealtimeBotAction(roomId) {
   legalMoves.sort((a, b) => b.score - a.score);
   const chosen = legalMoves[0];
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
+  room.consecutivePasses = 0;
   team.stamina -= 1; team.lastPlayTime = Date.now(); team.isGenki = false;
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y }; room.lastActors[botColor] = actorName;
   io.to(roomId).emit('boardUpdated', {
-    boardSize: size, board: room.board, captures: room.captures, lastMoves: room.lastMoves, lastActors: room.lastActors,
-    teams: serializeTeams(room.teams), capturedCount: chosen.capturedCount,
+    ...serializeRoomSnapshot(room),
+    capturedCount: chosen.capturedCount,
     lastMoveInfo: { color: botColor, name: actorName, x: chosen.x, y: chosen.y }
+  });
+}
+
+function stepBotVsBotAction(roomId) {
+  const room = rooms[roomId]; if (!room || room.finished || !room.botMatch.enabled || room.botMatch.paused) return;
+  const turn = room.botMatch.turn === 2 ? 2 : 1;
+  const size = normalizeBoardSize(room.boardSize, SIZE);
+  const pred = runRealtimeBotInference(room, turn);
+  const center = (size - 1) / 2;
+  const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 64 : 48);
+  const legalMoves = [];
+  for (const [x, y] of candCoords) {
+    const sim = simulateBoardMove(room.board, size, x, y, turn, room.recentBoards);
+    if (!sim) continue;
+    let score = evaluateBoardTactical(sim.nextBoard, size, turn) + sim.capturedCount * 6.5 - ((x - center) ** 2 + (y - center) ** 2) * 0.03;
+    if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 5.0;
+    if (pred) score += pred.moveLogits[y * size + x] * 0.15;
+    score += (Math.random() - 0.5) * 0.6;
+    legalMoves.push({ x, y, score, nextBoard: sim.nextBoard, capturedCount: sim.capturedCount });
+  }
+
+  const actorName = turn === 1 ? '🤖 AI黒' : '🤖 AI白';
+  const shouldPass = !legalMoves.length || (pred && pred.waitScore > 3.5 && room.board.flat().filter(Boolean).length > size * size * 0.45);
+
+  if (shouldPass) {
+    room.consecutivePasses += 1;
+    room.lastActors[turn] = `${actorName}(パス)`;
+    if (room.consecutivePasses >= 2) {
+      finishRoomKomi0(roomId, 'AI同士が双方パス（コミ0）');
+      return;
+    }
+    room.botMatch.turn = turn === 1 ? 2 : 1;
+    io.to(roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: 0,
+      lastMoveInfo: { color: turn, name: actorName, isPass: true }
+    });
+    return;
+  }
+
+  legalMoves.sort((a, b) => b.score - a.score);
+  const chosen = legalMoves[0];
+  room.consecutivePasses = 0;
+  room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
+  room.board = chosen.nextBoard;
+  room.captures[turn] += chosen.capturedCount;
+  room.lastMoves[turn] = { x: chosen.x, y: chosen.y };
+  room.lastActors[turn] = actorName;
+  room.botMatch.turn = turn === 1 ? 2 : 1;
+  io.to(roomId).emit('boardUpdated', {
+    ...serializeRoomSnapshot(room),
+    capturedCount: chosen.capturedCount,
+    lastMoveInfo: { color: turn, name: actorName, x: chosen.x, y: chosen.y, isPass: false }
   });
 }
 
@@ -577,6 +808,31 @@ setInterval(() => {
   const now = Date.now();
   for (const roomId in rooms) {
     const room = rooms[roomId]; const dt = now - room.lastTick; room.lastTick = now;
+
+    if (room.botMatch && room.botMatch.enabled && !room.finished) {
+      if (!room.botMatch.paused) {
+        room.botMatch.acc = (room.botMatch.acc || 0) + dt;
+        const interval = Math.max(200, Number(room.botMatch.intervalMs) || 400);
+        if (room.botMatch.acc >= interval) {
+          room.botMatch.acc = 0;
+          stepBotVsBotAction(roomId);
+        }
+      }
+      io.to(roomId).emit('syncState', {
+        teams: serializeTeams(room.teams),
+        captures: room.captures,
+        consecutivePasses: room.consecutivePasses,
+        finished: room.finished,
+        botMatch: {
+          enabled: room.botMatch.enabled,
+          paused: room.botMatch.paused,
+          intervalMs: room.botMatch.intervalMs,
+          turn: room.botMatch.turn
+        }
+      });
+      continue;
+    }
+
     if (!room.teams[1].members.size || !room.teams[2].members.size) continue;
     for (const tId of [1, 2]) {
       const t = room.teams[tId]; t.isGenki = (now - t.lastPlayTime) >= GENKI_THRESHOLD;
@@ -587,11 +843,16 @@ setInterval(() => {
         if (t.stamina >= MAX_STAMINA) t.chargeProgress = 0;
       } else t.chargeProgress = 0;
     }
-    if (room.teams[1].members.has(REALTIME_BOT_ID) || room.teams[2].members.has(REALTIME_BOT_ID)) {
-      room.botThinkAcc = (room.botThinkAcc || 0) + 100;
+    if (!room.finished && (room.teams[1].members.has(REALTIME_BOT_ID) || room.teams[2].members.has(REALTIME_BOT_ID))) {
+      room.botThinkAcc = (room.botThinkAcc || 0) + dt;
       if (room.botThinkAcc >= 800) { room.botThinkAcc = 0; stepRealtimeBotAction(roomId); }
     }
-    io.to(roomId).emit('syncState', { teams: serializeTeams(room.teams), captures: room.captures });
+    io.to(roomId).emit('syncState', {
+      teams: serializeTeams(room.teams),
+      captures: room.captures,
+      consecutivePasses: room.consecutivePasses,
+      finished: room.finished
+    });
   }
 
   for (const roomId in cardRooms) {
@@ -626,17 +887,35 @@ io.on('connection', (socket) => {
     socket.join(roomId); socket.roomId = roomId;
     if (!rooms[roomId]) rooms[roomId] = createRoomState(boardSize);
     const room = rooms[roomId]; removeFromAllRoles(room, socket.id);
-    const assignedColor = (team === 1 || team === 2) ? team : (room.teams[1].members.size <= room.teams[2].members.size ? 1 : 2);
+    const assignedColor = team === 0 ? 0 : (team === 1 || team === 2) ? team : (room.teams[1].members.size <= room.teams[2].members.size ? 1 : 2);
     const cleanName = sanitizeName(playerName, Object.keys(room.users).length + 1);
     room.users[socket.id] = { name: cleanName, role: assignedColor };
-    room.teams[assignedColor].members.add(socket.id);
-    if (mode === 'vs_bot') {
+    if (assignedColor === 0) room.spectators.add(socket.id);
+    else room.teams[assignedColor].members.add(socket.id);
+    if (mode === 'vs_bot' && assignedColor !== 0) {
       const botTeam = assignedColor === 1 ? 2 : 1;
       room.users[REALTIME_BOT_ID] = { name: '🤖 CPUボット', role: botTeam };
       room.teams[botTeam].members.add(REALTIME_BOT_ID);
     }
-    socket.emit('assigned', { color: assignedColor, myName: cleanName, room: { boardSize: room.boardSize, board: room.board, captures: room.captures, lastMoves: room.lastMoves, lastActors: room.lastActors, teams: serializeTeams(room.teams) } });
+    socket.emit('assigned', { color: assignedColor, myName: cleanName, room: serializeRoomSnapshot(room) });
     broadcastRoomStatus(roomId);
+  });
+
+  socket.on('updateName', (rawName) => {
+    const room = rooms[socket.roomId]; if (!room || !room.users[socket.id]) return;
+    room.users[socket.id].name = sanitizeName(rawName, 1);
+    broadcastRoomStatus(socket.roomId);
+  });
+
+  socket.on('switchRole', (targetRole) => {
+    const room = rooms[socket.roomId]; if (!room || !room.users[socket.id]) return;
+    const role = targetRole === 1 || targetRole === 2 ? targetRole : 0;
+    removeFromAllRoles(room, socket.id);
+    room.users[socket.id].role = role;
+    if (role === 0) room.spectators.add(socket.id);
+    else room.teams[role].members.add(socket.id);
+    socket.emit('assigned', { color: role, myName: room.users[socket.id].name, room: serializeRoomSnapshot(room) });
+    broadcastRoomStatus(socket.roomId);
   });
 
   socket.on('toggleBot', () => {
@@ -652,15 +931,89 @@ io.on('connection', (socket) => {
   });
 
   socket.on('playMove', ({ x, y }) => {
-    const room = rooms[socket.roomId]; if (!room) return;
+    const room = rooms[socket.roomId]; if (!room || room.finished || room.botMatch.enabled) return;
     const color = getSocketTeam(room, socket.id); if (!color || room.teams[color].stamina < 1) return;
     const sim = simulateBoardMove(room.board, room.boardSize, x, y, color, room.recentBoards); if (!sim) return;
     const actorName = room.users[socket.id]?.name || 'プレイヤー';
+    room.consecutivePasses = 0;
     room.teams[color].stamina -= 1; room.teams[color].lastPlayTime = Date.now(); room.teams[color].isGenki = false;
     room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
     room.board = sim.nextBoard; room.captures[color] += sim.capturedCount;
     room.lastMoves[color] = { x, y }; room.lastActors[color] = actorName;
-    io.to(socket.roomId).emit('boardUpdated', { boardSize: room.boardSize, board: room.board, captures: room.captures, lastMoves: room.lastMoves, lastActors: room.lastActors, teams: serializeTeams(room.teams), capturedCount: sim.capturedCount, lastMoveInfo: { color, name: actorName, x, y } });
+    io.to(socket.roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: sim.capturedCount,
+      lastMoveInfo: { color, name: actorName, x, y, isPass: false }
+    });
+  });
+
+  socket.on('passMove', () => {
+    const room = rooms[socket.roomId]; if (!room || room.finished || room.botMatch.enabled) return;
+    const color = getSocketTeam(room, socket.id); if (!color) return;
+    const actorName = room.users[socket.id]?.name || 'プレイヤー';
+    room.consecutivePasses += 1;
+    room.lastActors[color] = `${actorName}(パス)`;
+    if (room.consecutivePasses >= 2) {
+      finishRoomKomi0(socket.roomId, '双方パス（コミ0）');
+      return;
+    }
+    io.to(socket.roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: 0,
+      lastMoveInfo: { color, name: actorName, isPass: true }
+    });
+  });
+
+  socket.on('startBotVsBot', ({ intervalMs = 400 } = {}) => {
+    const room = rooms[socket.roomId]; if (!room) return;
+    resetRoomBoard(room, room.boardSize);
+    room.botMatch.enabled = true;
+    room.botMatch.paused = false;
+    room.botMatch.intervalMs = Math.max(200, Math.min(2000, Number(intervalMs) || 400));
+    room.botMatch.acc = 0;
+    room.botMatch.turn = 1;
+    io.to(socket.roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: 0,
+      lastMoveInfo: { color: 1, name: 'AI同士の観戦を開始', isPass: false }
+    });
+    broadcastRoomStatus(socket.roomId);
+  });
+
+  socket.on('setBotMatchPaused', ({ paused } = {}) => {
+    const room = rooms[socket.roomId]; if (!room || !room.botMatch.enabled) return;
+    room.botMatch.paused = Boolean(paused);
+    broadcastRoomStatus(socket.roomId);
+  });
+
+  socket.on('setBotMatchSpeed', ({ intervalMs } = {}) => {
+    const room = rooms[socket.roomId]; if (!room) return;
+    room.botMatch.intervalMs = Math.max(200, Math.min(2000, Number(intervalMs) || 400));
+    broadcastRoomStatus(socket.roomId);
+  });
+
+  socket.on('resetGame', () => {
+    const room = rooms[socket.roomId]; if (!room) return;
+    room.botMatch.enabled = false;
+    room.botMatch.paused = false;
+    resetRoomBoard(room, room.boardSize);
+    io.to(socket.roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: 0
+    });
+    broadcastRoomStatus(socket.roomId);
+  });
+
+  socket.on('rematchGame', () => {
+    const room = rooms[socket.roomId]; if (!room) return;
+    room.botMatch.enabled = false;
+    room.botMatch.paused = false;
+    resetRoomBoard(room, room.boardSize);
+    io.to(socket.roomId).emit('boardUpdated', {
+      ...serializeRoomSnapshot(room),
+      capturedCount: 0
+    });
+    broadcastRoomStatus(socket.roomId);
   });
 
   socket.on('cardJoinRoom', ({ roomId, playerName, preferredRole = 'auto', settings = {} }) => {
