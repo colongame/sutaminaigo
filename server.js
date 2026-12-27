@@ -342,11 +342,11 @@ function getGroupAndLibertiesGeneric(targetBoard, boardSize, startX, startY) {
   return { stones, liberties: liberties.size };
 }
 
-function isOwnEye(board, boardSize, x, y, color) {
+function classifyPointEye(board, boardSize, x, y, color) {
   for (const [dx, dy] of DIRS) {
     const nx = x + dx, ny = y + dy;
     if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
-    if (board[ny][nx] !== color) return false;
+    if (board[ny][nx] !== color) return 'none';
   }
   const opp = color === 1 ? 2 : 1;
   let diagEnemy = 0, diagTotal = 0;
@@ -356,8 +356,13 @@ function isOwnEye(board, boardSize, x, y, color) {
     diagTotal++;
     if (board[ny][nx] === opp) diagEnemy++;
   }
-  if (diagTotal === 0) return true;
-  return diagEnemy <= (diagTotal >= 3 ? 1 : 0);
+  if (diagTotal === 0) return 'true';
+  if (diagEnemy <= (diagTotal >= 3 ? 1 : 0)) return 'true';
+  return 'false';
+}
+
+function isOwnEye(board, boardSize, x, y, color) {
+  return classifyPointEye(board, boardSize, x, y, color) === 'true';
 }
 
 function computeTerritoryOwnerMap(board, boardSize) {
@@ -392,6 +397,47 @@ function computeTerritoryOwnerMap(board, boardSize) {
     }
   }
   return owner;
+}
+
+// 死活評価：グループ単位の呼吸点・眼数・アタリを総合評価
+function evaluateLifeAndDeath(board, boardSize, color) {
+  const opp = color === 1 ? 2 : 1;
+  const seen = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+  const eyeCount = { 1: 0, 2: 0 };
+
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== 0) continue;
+      const eyeB = classifyPointEye(board, boardSize, x, y, 1);
+      const eyeW = classifyPointEye(board, boardSize, x, y, 2);
+      if (eyeB === 'true') eyeCount[1]++;
+      if (eyeW === 'true') eyeCount[2]++;
+    }
+  }
+
+  let score = (eyeCount[color] - eyeCount[opp]) * 18.0;
+
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      const c = board[y][x];
+      if (!c || seen[y][x]) continue;
+      const g = getGroupAndLibertiesGeneric(board, boardSize, x, y);
+      for (const [sx, sy] of g.stones) seen[sy][sx] = true;
+      const sizeWeight = Math.min(8, g.stones.length);
+      const sign = c === color ? 1 : -1;
+
+      if (g.liberties === 1) {
+        // アタリ（死活直結）
+        score -= sign * (22.0 + sizeWeight * 8.0);
+      } else if (g.liberties === 2) {
+        // 2手前（危険）
+        score -= sign * (6.0 + sizeWeight * 2.5);
+      } else if (g.liberties >= 4) {
+        score += sign * (1.5 + sizeWeight * 0.4);
+      }
+    }
+  }
+  return score;
 }
 
 function calcAreaScoreKomi0(board, boardSize, deadSet = new Set()) {
@@ -448,29 +494,6 @@ function calcAreaScoreKomi0(board, boardSize, deadSet = new Set()) {
     blackStones, whiteStones, deadBlack, deadWhite,
     terrB, terrW, komi: KOMI, blackScore, whiteScore, margin, winner
   };
-}
-
-function evaluateBoardTactical(board, boardSize, color) {
-  let myStones = 0, oppStones = 0, myAtariPenalty = 0, oppAtariBonus = 0, myDanger = 0, oppDanger = 0;
-  const seen = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
-  for (let y = 0; y < boardSize; y++) {
-    for (let x = 0; x < boardSize; x++) {
-      const v = board[y][x];
-      if (!v) continue;
-      if (v === color) myStones++; else oppStones++;
-      if (seen[y][x]) continue;
-      const g = getGroupAndLibertiesGeneric(board, boardSize, x, y);
-      for (const [sx, sy] of g.stones) seen[sy][sx] = true;
-      if (g.liberties === 1) {
-        if (v === color) myAtariPenalty += g.stones.length * 4.5;
-        else oppAtariBonus += g.stones.length * 4.2;
-      } else if (g.liberties === 2) {
-        if (v === color) myDanger += g.stones.length * 1.1;
-        else oppDanger += g.stones.length * 1.0;
-      }
-    }
-  }
-  return (myStones - oppStones) * 3.5 + oppAtariBonus - myAtariPenalty + oppDanger - myDanger;
 }
 
 function buildCandidateCoords(board, boardSize, turn, limit = 64) {
@@ -699,6 +722,7 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   const opp = turn === 1 ? 2 : 1;
   const center = (size - 1) / 2;
   const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 64 : 48);
+  const baseLifeScore = evaluateLifeAndDeath(room.board, size, turn);
   const currentRisk = calcOppCaptureRisk(room.board, size, opp);
   const terrOwner = computeTerritoryOwnerMap(room.board, size);
 
@@ -713,39 +737,38 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
     if (sim.capturedCount === 0 && terrOwner[y][x] === turn) continue;
 
     const ownEye = sim.capturedCount === 0 && isOwnEye(room.board, size, x, y, turn);
+    const nextLifeScore = evaluateLifeAndDeath(sim.nextBoard, size, turn);
+    const lifeDelta = nextLifeScore - baseLifeScore;
     const nextRisk = calcOppCaptureRisk(sim.nextBoard, size, opp);
     const riskIncrease = Math.max(0, nextRisk - currentRisk);
     const minMyLibs = getMinGroupLibsForColor(sim.nextBoard, size, turn);
 
-    const tacticalDelta =
-      evaluateBoardTactical(sim.nextBoard, size, turn) -
-      evaluateBoardTactical(room.board, size, turn);
-
     let score =
-      tacticalDelta +
-      sim.capturedCount * 12.0 -
-      ((x - center) ** 2 + (y - center) ** 2) * 0.04;
+      lifeDelta +
+      sim.capturedCount * 20.0 -
+      ((x - center) ** 2 + (y - center) ** 2) * 0.03;
 
-    if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 25.0;
-    if (minMyLibs === 1 && sim.capturedCount === 0) score -= 20.0;
-    if (ownEye) score -= 80.0;
+    if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 40.0;
+    if (minMyLibs === 1 && sim.capturedCount === 0) score -= 35.0;
+    if (ownEye) score -= 120.0;
     if (riskIncrease > 0 && sim.capturedCount < riskIncrease) {
-      score -= riskIncrease * 14.0;
+      score -= riskIncrease * 22.0;
     }
     if (pred && pred.moveLogits) {
-      score += Math.max(-3, Math.min(3, pred.moveLogits[y * size + x])) * 0.08;
+      score += Math.max(-2, Math.min(2, pred.moveLogits[y * size + x])) * 0.05;
     }
     if (noiseScale > 0) score += (Math.random() - 0.5) * noiseScale;
 
     const entry = {
-      x, y, score, ownEye, riskIncrease, minMyLibs,
+      x, y, score, lifeDelta, ownEye, riskIncrease, minMyLibs,
       nextBoard: sim.nextBoard, capturedCount: sim.capturedCount
     };
 
     const isSuicidal =
       ownEye ||
       (sim.capturedCount === 0 && sim.myLibs === 1) ||
-      (sim.capturedCount === 0 && riskIncrease >= 2);
+      (sim.capturedCount === 0 && riskIncrease >= 2) ||
+      (sim.capturedCount === 0 && lifeDelta < -12.0);
 
     if (!isSuicidal) safeMoves.push(entry);
     fallbackMoves.push(entry);
@@ -770,7 +793,8 @@ function stepRealtimeBotAction(roomId) {
   if (!chosen) return;
 
   const canCaptureNow = chosen.capturedCount > 0;
-  if (!canCaptureNow && chosen.score < 2.0) return;
+  const improvesLife = chosen.lifeDelta >= 4.0;
+  if (!canCaptureNow && !improvesLife && chosen.score < 3.0) return;
 
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
@@ -806,12 +830,13 @@ function stepBotVsBotAction(roomId) {
 
   const chosen = pickGuardedMove(room, turn, pred, 0.0);
   const canCaptureNow = chosen && chosen.capturedCount > 0;
-  const isSuicidal = !chosen || chosen.ownEye || (!canCaptureNow && chosen.score < -3.0);
-  const isGoodMove = chosen && chosen.score >= 2.0;
+  const improvesLife = chosen && chosen.lifeDelta >= 4.0;
+  const isSuicidal = !chosen || chosen.ownEye || (!canCaptureNow && chosen.lifeDelta < -12.0);
+  const isWorthwhile = chosen && (canCaptureNow || improvesLife || chosen.score >= 3.0);
 
-  if (isSuicidal || (!canCaptureNow && !isGoodMove)) {
+  if (isSuicidal || !isWorthwhile) {
     room.consecutivePasses += 1;
-    room.lastActors[turn] = `${actorName}(パス/地維持)`;
+    room.lastActors[turn] = `${actorName}(パス/死活維持)`;
     if (room.consecutivePasses >= 2) {
       finishRoomKomi0(roomId, 'AI同士が双方パス（コミ0）');
       return;
@@ -939,8 +964,8 @@ function stepCardBotAction(roomId) {
     .map(([x, y]) => {
       const sim = simulateBoardMove(room.board, boardSize, x, y, botColor, room.recentBoards);
       if (!sim) return null;
-      let score = evaluateBoardTactical(sim.nextBoard, boardSize, botColor) + sim.capturedCount * 6.5;
-      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 4.5;
+      let score = evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) + sim.capturedCount * 10.0;
+      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 12.0;
       if (pred) score += pred.moveLogits[y * boardSize + x] * 0.25;
       return { x, y, score, nextBoard: sim.nextBoard, capturedCount: sim.capturedCount };
     })
