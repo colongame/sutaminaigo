@@ -360,6 +360,40 @@ function isOwnEye(board, boardSize, x, y, color) {
   return diagEnemy <= (diagTotal >= 3 ? 1 : 0);
 }
 
+function computeTerritoryOwnerMap(board, boardSize) {
+  const owner = Array.from({ length: boardSize }, () => Array(boardSize).fill(0));
+  const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== 0 || visited[y][x]) continue;
+      const queue = [[x, y]];
+      const region = [];
+      const border = new Set();
+      visited[y][x] = true;
+      while (queue.length > 0) {
+        const [cx, cy] = queue.shift();
+        region.push([cx, cy]);
+        for (const [dx, dy] of DIRS) {
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || nx >= boardSize || ny < 0 || ny >= boardSize) continue;
+          const v = board[ny][nx];
+          if (v === 0 && !visited[ny][nx]) {
+            visited[ny][nx] = true;
+            queue.push([nx, ny]);
+          } else if (v !== 0) {
+            border.add(v);
+          }
+        }
+      }
+      if (border.size === 1) {
+        const c = [...border][0];
+        for (const [rx, ry] of region) owner[ry][rx] = c;
+      }
+    }
+  }
+  return owner;
+}
+
 function calcAreaScoreKomi0(board, boardSize, deadSet = new Set()) {
   let blackStones = 0, whiteStones = 0, deadBlack = 0, deadWhite = 0;
   const effectiveBoard = board.map((row, y) =>
@@ -666,6 +700,7 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   const center = (size - 1) / 2;
   const candCoords = buildCandidateCoords(room.board, size, turn, size === 9 ? 64 : 48);
   const currentRisk = calcOppCaptureRisk(room.board, size, opp);
+  const terrOwner = computeTerritoryOwnerMap(room.board, size);
 
   const safeMoves = [];
   const fallbackMoves = [];
@@ -673,6 +708,9 @@ function pickGuardedMove(room, turn, pred, noiseScale = 0) {
   for (const [x, y] of candCoords) {
     const sim = simulateBoardMove(room.board, size, x, y, turn, room.recentBoards);
     if (!sim) continue;
+
+    // 自分の確定地の中は絶対に埋めない
+    if (sim.capturedCount === 0 && terrOwner[y][x] === turn) continue;
 
     const ownEye = sim.capturedCount === 0 && isOwnEye(room.board, size, x, y, turn);
     const nextRisk = calcOppCaptureRisk(sim.nextBoard, size, opp);
@@ -731,9 +769,8 @@ function stepRealtimeBotAction(roomId) {
   const chosen = pickGuardedMove(room, botColor, pred, 0);
   if (!chosen) return;
 
-  // 捕獲・好手・スタミナ6以上のどれかでなければ打たずに貯める
   const canCaptureNow = chosen.capturedCount > 0;
-  if (!canCaptureNow && chosen.score < 3.0 && team.stamina < 6) return;
+  if (!canCaptureNow && chosen.score < 2.0) return;
 
   const actorName = room.users[REALTIME_BOT_ID]?.name || '🤖 CPUボット';
   room.consecutivePasses = 0;
@@ -768,10 +805,13 @@ function stepBotVsBotAction(roomId) {
   }
 
   const chosen = pickGuardedMove(room, turn, pred, 0.0);
+  const canCaptureNow = chosen && chosen.capturedCount > 0;
+  const isSuicidal = !chosen || chosen.ownEye || (!canCaptureNow && chosen.score < -3.0);
+  const isGoodMove = chosen && chosen.score >= 2.0;
 
-  if (!chosen) {
+  if (isSuicidal || (!canCaptureNow && !isGoodMove)) {
     room.consecutivePasses += 1;
-    room.lastActors[turn] = `${actorName}(パス)`;
+    room.lastActors[turn] = `${actorName}(パス/地維持)`;
     if (room.consecutivePasses >= 2) {
       finishRoomKomi0(roomId, 'AI同士が双方パス（コミ0）');
       return;
@@ -785,24 +825,6 @@ function stepBotVsBotAction(roomId) {
     return;
   }
 
-  // 0.4秒ごとに悪い手・自爆を打つのを禁止するゲート
-  const canCaptureNow = chosen.capturedCount > 0;
-  const isSuicidal = chosen.ownEye || (!canCaptureNow && chosen.score < -5.0);
-  const isGoodMove = chosen.score >= 3.0;
-  const isStaminaFull = team.stamina >= 6;
-
-  if (isSuicidal && !canCaptureNow) {
-    room.lastActors[turn] = `${actorName}(自爆回避・貯め ${team.stamina})`;
-    room.botMatch.turn = opp;
-    return;
-  }
-
-  if (!canCaptureNow && !isGoodMove && !isStaminaFull) {
-    room.lastActors[turn] = `${actorName}(貯め ${team.stamina}/6)`;
-    room.botMatch.turn = opp;
-    return;
-  }
-
   room.consecutivePasses = 0;
   team.stamina = Math.max(0, team.stamina - 1);
   team.lastPlayTime = Date.now();
@@ -813,9 +835,7 @@ function stepBotVsBotAction(roomId) {
   room.captures[turn] += chosen.capturedCount;
   room.lastMoves[turn] = { x: chosen.x, y: chosen.y };
   room.lastActors[turn] = canCaptureNow ? `${actorName}(捕獲!)` : actorName;
-
-  const burstCombo = team.stamina >= 4 && canCaptureNow;
-  room.botMatch.turn = burstCombo ? turn : opp;
+  room.botMatch.turn = opp;
 
   io.to(roomId).emit('boardUpdated', {
     ...serializeRoomSnapshot(room),
