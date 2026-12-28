@@ -1140,11 +1140,14 @@ function stepCardBotAction(roomId) {
   const { pointSize: eyeRegions } = findEyeRegions(room.board, boardSize, botColor);
   const baseOppCap = evalOppBestCapture(room.board, boardSize, oppColor, 20);
 
-  const guardedMoves = legalMoves.filter((m) => {
+  const isEyeFillMove = (m) => {
+    if (m.capturedCount > 0) return false;
     const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
-    const isMultiEyeFill = m.capturedCount === 0 && eyeSz >= 3;
-    if (isMultiEyeFill) return false;
+    return eyeSz >= 2 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
+  };
 
+  const guardedMoves = legalMoves.filter((m) => {
+    if (isEyeFillMove(m)) return false;
     const nextOppCap = evalOppBestCapture(m.nextBoard, boardSize, oppColor, 20);
     const netLoss = nextOppCap - m.capturedCount;
     if (nextOppCap >= 3 && netLoss >= 3) return false;
@@ -1152,23 +1155,13 @@ function stepCardBotAction(roomId) {
     return true;
   });
 
-  const fallbackMoves = legalMoves.filter((m) => {
-    const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
-    return !(m.capturedCount === 0 && eyeSz >= 3);
-  });
-
-  const pool = guardedMoves.length ? guardedMoves : (fallbackMoves.length ? fallbackMoves : legalMoves);
-  if (!pool.length) {
-    room.gameOver = true;
-    room.resultData = {
-      title: `${botColor === 1 ? '白' : '黒'}の勝ち！`,
-      reason: `CPUボット(${botColor === 1 ? '黒' : '白'})に打てる手がなくなりました`
-    };
-    broadcastCardState(roomId);
+  const safeNoEyeMoves = legalMoves.filter((m) => !isEyeFillMove(m));
+  if (!guardedMoves.length && !safeNoEyeMoves.length) {
+    endCardTurnServer(roomId, true);
     return;
   }
 
-  const chosen = pool[0];
+  const chosen = (guardedMoves.length ? guardedMoves : safeNoEyeMoves)[0];
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y }; room.turnMoves.push({ x: chosen.x, y: chosen.y });
