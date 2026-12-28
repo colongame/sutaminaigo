@@ -15,6 +15,8 @@ const REALTIME_BOT_ID = 'BOT_REALTIME_AI';
 const BOT_BLACK_ID = 'BOT_VS_BOT_BLACK';
 const BOT_WHITE_ID = 'BOT_VS_BOT_WHITE';
 const CARD_BOT_ID = 'BOT_CARD_AI';
+const CARD_BOT_BLACK_ID = 'BOT_CARD_BLACK';
+const CARD_BOT_WHITE_ID = 'BOT_CARD_WHITE';
 const SUPPORTED_BOARD_SIZES = new Set([9, 13, 19]);
 const SIZE = 19;
 const KOMI = 0;
@@ -82,7 +84,7 @@ const realtimeBotModel9 = loadOptionalJsonModel(
   'GO_BOT_9_MODEL_PATH'
 );
 const cardBotModel = loadOptionalJsonModel(
-  ['card_go_bot_lite.json', 'turn_card_go_9_best.json', 'turn_card_go_9.json'],
+  ['card_go_bot_lite.json', 'card_go_bot_lite_19.json', 'turn_card_go_9_best.json', 'turn_card_go_9.json'],
   'カード囲碁AIモデル',
   'CARD_BOT_MODEL_PATH'
 );
@@ -240,7 +242,9 @@ function runCardBotInference(room, botColor) {
   const w = cardBotModel.weights;
   if (!w['conv1.weight'] || !w['conv2.weight'] || !w['move_conv.weight']) return null;
 
-  const size = room.settings.boardSize;
+  const size = normalizeBoardSize(room.settings.boardSize, SIZE);
+  if (cardBotModel.board_size && Number(cardBotModel.board_size) !== size) return null;
+
   const opp = botColor === 1 ? 2 : 1;
   const expectedInCh = Number(cardBotModel.in_ch) || w['conv1.weight'][0].length;
   const makePlane = (val) => Array.from({ length: size }, () => new Float32Array(size).fill(val));
@@ -466,7 +470,9 @@ function buildCandidateCoords(board, boardSize, turn, limit = 64) {
   for (let y = 0; y < boardSize; y++) for (let x = 0; x < boardSize; x++) if (board[y][x] !== 0) hasStone = true;
   if (!hasStone) {
     const c = Math.floor(boardSize / 2);
-    return [[c, c], [c - 2, c - 2], [c + 2, c + 2]];
+    return boardSize === 19
+      ? [[c, c], [3, 3], [boardSize - 4, boardSize - 4], [3, boardSize - 4], [boardSize - 4, 3]]
+      : [[c, c], [c - 2, c - 2], [c + 2, c + 2]];
   }
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
@@ -607,8 +613,9 @@ function clearBotVsBotSeats(room) {
   delete room.users[BOT_WHITE_ID];
 }
 
-function activateBotVsBotMode(room, intervalMs = 400) {
-  resetRoomBoard(room, 9);
+function activateBotVsBotMode(room, intervalMs = 400, boardSize = null) {
+  const size = normalizeBoardSize(boardSize || room.boardSize, 9);
+  resetRoomBoard(room, size);
   clearBotVsBotSeats(room);
   room.teams[1].members.add(BOT_BLACK_ID);
   room.teams[2].members.add(BOT_WHITE_ID);
@@ -834,7 +841,6 @@ function stepBotVsBotAction(roomId) {
   const turn = room.botMatch.turn === 2 ? 2 : 1;
   const opp = turn === 1 ? 2 : 1;
   const team = room.teams[turn];
-  const oppTeam = room.teams[opp];
   const pred = runRealtimeBotInference(room, turn);
   const modelSource = pred ? 'MLP' : 'HEURISTIC';
   room.lastModelSource = modelSource;
@@ -947,6 +953,47 @@ function createCardRoom(settings = {}) {
   };
 }
 
+function isCardBotId(id) {
+  return id === CARD_BOT_ID || id === CARD_BOT_BLACK_ID || id === CARD_BOT_WHITE_ID;
+}
+
+function clearCardBotSeats(room) {
+  for (const seat of [1, 2]) {
+    if (isCardBotId(room.seats[seat])) room.seats[seat] = null;
+  }
+  delete room.users[CARD_BOT_ID];
+  delete room.users[CARD_BOT_BLACK_ID];
+  delete room.users[CARD_BOT_WHITE_ID];
+}
+
+function activateCardBotVsBot(room, boardSize = 19) {
+  const size = [9, 13, 19].includes(Number(boardSize)) ? Number(boardSize) : 19;
+  const fresh = createCardRoom({ ...room.settings, boardSize: size });
+  room.settings = fresh.settings;
+  room.board = fresh.board;
+  room.captures = fresh.captures;
+  room.recentBoards = [];
+  room.lastMoves = fresh.lastMoves;
+  room.turnMoves = [];
+  room.shieldedStones = [];
+  room.hands = fresh.hands;
+  room.skillHands = fresh.skillHands;
+  room.skillUsedThisTurn = false;
+  room.currentTurn = 1;
+  room.selectedCardIndex = null;
+  room.remainingMoves = 0;
+  room.consecutivePasses = 0;
+  room.gameOver = false;
+  room.resultData = null;
+  room.botThinkAcc = 0;
+
+  clearCardBotSeats(room);
+  room.seats[1] = CARD_BOT_BLACK_ID;
+  room.seats[2] = CARD_BOT_WHITE_ID;
+  room.users[CARD_BOT_BLACK_ID] = { name: '🤖 カードAI黒', role: 1 };
+  room.users[CARD_BOT_WHITE_ID] = { name: '🤖 カードAI白', role: 2 };
+}
+
 function serializeCardRoom(room) {
   const p1 = room.seats[1] ? room.users[room.seats[1]] : null;
   const p2 = room.seats[2] ? room.users[room.seats[2]] : null;
@@ -990,18 +1037,18 @@ function endCardTurnServer(roomId, wasPass = false) {
 
 function stepCardBotAction(roomId) {
   const room = cardRooms[roomId]; if (!room || room.gameOver) return;
-  const botColor = room.seats[1] === CARD_BOT_ID ? 1 : room.seats[2] === CARD_BOT_ID ? 2 : 0;
+  const botColor = isCardBotId(room.seats[1]) && room.currentTurn === 1 ? 1 : isCardBotId(room.seats[2]) && room.currentTurn === 2 ? 2 : 0;
   if (!botColor || room.currentTurn !== botColor) return;
-  const boardSize = room.settings.boardSize || SIZE;
+  const boardSize = normalizeBoardSize(room.settings.boardSize, SIZE);
   const pred = runCardBotInference(room, botColor);
-  const candCoords = buildCandidateCoords(room.board, boardSize, botColor, 48);
+  const candCoords = buildCandidateCoords(room.board, boardSize, botColor, boardSize === 19 ? 64 : 48);
   const legalMoves = candCoords
     .map(([x, y]) => {
       const sim = simulateBoardMove(room.board, boardSize, x, y, botColor, room.recentBoards);
       if (!sim) return null;
-      let score = evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) + sim.capturedCount * 10.0;
-      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 12.0;
-      if (pred) score += pred.moveLogits[y * boardSize + x] * 0.25;
+      let score = evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) + sim.capturedCount * 12.0;
+      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 18.0;
+      if (pred && pred.moveLogits) score += pred.moveLogits[y * boardSize + x] * 0.25;
       return { x, y, score, nextBoard: sim.nextBoard, capturedCount: sim.capturedCount };
     })
     .filter(Boolean)
@@ -1118,10 +1165,14 @@ setInterval(() => {
 
   for (const roomId in cardRooms) {
     const room = cardRooms[roomId];
-    const isBotTurn = (room.seats[1] === CARD_BOT_ID && room.currentTurn === 1) || (room.seats[2] === CARD_BOT_ID && room.currentTurn === 2);
+    const bothBots = isCardBotId(room.seats[1]) && isCardBotId(room.seats[2]);
+    const isBotTurn =
+      (isCardBotId(room.seats[1]) && room.currentTurn === 1) ||
+      (isCardBotId(room.seats[2]) && room.currentTurn === 2);
     if (!room.gameOver && isBotTurn) {
       room.botThinkAcc = (room.botThinkAcc || 0) + 100;
-      if (room.botThinkAcc >= 700) { room.botThinkAcc = 0; stepCardBotAction(roomId); }
+      const thinkMs = bothBots ? 350 : 700;
+      if (room.botThinkAcc >= thinkMs) { room.botThinkAcc = 0; stepCardBotAction(roomId); }
       continue;
     }
     const dt = (now - room.lastTick) / 1000; room.lastTick = now;
@@ -1146,7 +1197,7 @@ io.on('connection', (socket) => {
   socket.on('joinRoom', ({ roomId, playerName, team = 'auto', boardSize = 19, mode = 'team' }) => {
     if (!roomId) return;
     socket.join(roomId); socket.roomId = roomId;
-    if (!rooms[roomId]) rooms[roomId] = createRoomState(mode === 'bot_vs_bot' ? 9 : boardSize);
+    if (!rooms[roomId]) rooms[roomId] = createRoomState(mode === 'bot_vs_bot' ? normalizeBoardSize(boardSize, 9) : boardSize);
     const room = rooms[roomId]; removeFromAllRoles(room, socket.id);
     const cleanName = sanitizeName(playerName, Object.keys(room.users).length + 1);
     room.users[socket.id] = { name: cleanName, role: 0 };
@@ -1154,7 +1205,7 @@ io.on('connection', (socket) => {
     let assignedColor = 0;
     if (mode === 'bot_vs_bot') {
       room.spectators.add(socket.id);
-      activateBotVsBotMode(room, 400);
+      activateBotVsBotMode(room, 400, normalizeBoardSize(boardSize, 9));
     } else {
       assignedColor = team === 0 ? 0 : (team === 1 || team === 2) ? team : (room.teams[1].members.size <= room.teams[2].members.size ? 1 : 2);
       room.users[socket.id].role = assignedColor;
@@ -1260,13 +1311,13 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('startBotVsBot', ({ intervalMs = 400 } = {}) => {
+  socket.on('startBotVsBot', ({ intervalMs = 400, boardSize = null } = {}) => {
     const room = rooms[socket.roomId]; if (!room) return;
-    activateBotVsBotMode(room, intervalMs);
+    activateBotVsBotMode(room, intervalMs, boardSize || room.boardSize);
     io.to(socket.roomId).emit('boardUpdated', {
       ...serializeRoomSnapshot(room),
       capturedCount: 0,
-      lastMoveInfo: { color: 1, name: 'AI同士対局（9路盤）を開始', isPass: false, modelSource: room.lastModelSource }
+      lastMoveInfo: { color: 1, name: `AI同士対局（${room.boardSize}路盤）を開始`, isPass: false, modelSource: room.lastModelSource }
     });
     broadcastRoomStatus(socket.roomId);
   });
@@ -1327,10 +1378,8 @@ io.on('connection', (socket) => {
 
   socket.on('cardToggleBot', () => {
     const room = cardRooms[socket.cardRoomId]; if (!room) return;
-    if (room.seats[1] === CARD_BOT_ID || room.seats[2] === CARD_BOT_ID) {
-      if (room.seats[1] === CARD_BOT_ID) room.seats[1] = null;
-      if (room.seats[2] === CARD_BOT_ID) room.seats[2] = null;
-      delete room.users[CARD_BOT_ID];
+    if (isCardBotId(room.seats[1]) || isCardBotId(room.seats[2])) {
+      clearCardBotSeats(room);
       broadcastCardState(socket.cardRoomId, 'cardToast', '🤖 CPUボットを解除しました');
       return;
     }
@@ -1338,6 +1387,18 @@ io.on('connection', (socket) => {
     if (!seat) return socket.emit('cardError', '空いている席がありません');
     room.seats[seat] = CARD_BOT_ID; room.users[CARD_BOT_ID] = { name: '🤖 CPUボット', role: seat };
     broadcastCardState(socket.cardRoomId, 'cardToast', `🤖 ${seat === 1 ? '黒' : '白'}番にCPUボットを追加しました`);
+  });
+
+  socket.on('cardStartBotVsBot', ({ boardSize = 19 } = {}) => {
+    const room = cardRooms[socket.cardRoomId]; if (!room) return;
+    activateCardBotVsBot(room, boardSize);
+    broadcastCardState(socket.cardRoomId, 'cardToast', `🤖 カード123碁 AI同士対局（${room.settings.boardSize}路）を開始`);
+  });
+
+  socket.on('cardStopBotVsBot', () => {
+    const room = cardRooms[socket.cardRoomId]; if (!room) return;
+    clearCardBotSeats(room);
+    broadcastCardState(socket.cardRoomId, 'cardToast', 'AI同士対局を停止しました');
   });
 
   socket.on('cardSelectNumber', (slotIndex) => {
