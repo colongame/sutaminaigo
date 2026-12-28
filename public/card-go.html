@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ターン制カード囲碁（オンライン対人戦＆スキルカード）</title>
+  <title>ターン制カード囲碁（オンライン対人戦・AI同士・スキルカード）</title>
   <style>
     body {
       display: flex;
@@ -24,7 +24,7 @@
       gap: 8px;
       align-items: center;
       justify-content: space-between;
-      width: 640px;
+      width: 660px;
       max-width: 96vw;
       margin-bottom: 10px;
     }
@@ -69,7 +69,7 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      width: 640px;
+      width: 660px;
       max-width: 96vw;
       background: #27272a;
       padding: 10px 12px;
@@ -109,7 +109,7 @@
     .dashboard {
       display: flex;
       gap: 12px;
-      width: 640px;
+      width: 660px;
       max-width: 96vw;
       margin-bottom: 10px;
     }
@@ -275,7 +275,7 @@
       align-items: center;
       flex-wrap: wrap;
       gap: 8px;
-      width: 640px;
+      width: 660px;
       max-width: 96vw;
       margin-bottom: 8px;
       background: #27272a;
@@ -296,6 +296,7 @@
     .action-buttons {
       display: flex;
       gap: 6px;
+      flex-wrap: wrap;
     }
     button.pass-btn { background: #4b5563; }
     button.seat-btn { background: #0284c7; border-color: #0369a1; }
@@ -341,7 +342,7 @@
 <body>
 
 <div class="top-bar">
-  <span class="nav-title">🃏 ターン制カード囲碁（オンライン対人戦＆スキルカード）</span>
+  <span class="nav-title">🃏 ターン制カード囲碁（対人・AI同士・スキルカード）</span>
   <div class="controls-right">
     <button id="bgm-btn" class="bgm-on">♪ BGM: ON</button>
     <a href="/" class="nav-btn">← リアルタイム囲碁へ</a>
@@ -354,6 +355,7 @@
       <label for="opponent-mode">対戦:</label>
       <select id="opponent-mode">
         <option value="online">🌐 オンライン対人戦（合言葉ルーム）</option>
+        <option value="bot_vs_bot">⚔️ AI同士対局（黒AI vs 白AI）</option>
         <option value="bot">🤖 1人用（連結＆分断Bot戦）</option>
         <option value="pvp">👥 2人対戦（同じ画面で交互に操作）</option>
       </select>
@@ -391,7 +393,6 @@
     <button id="restart-btn" style="background:#16a34a; border-color:#22c55e;">新規対局開始</button>
   </div>
 
-  <!-- オンラインルーム接続バー -->
   <div class="online-box visible" id="online-box">
     <div class="settings-group">
       <input type="text" id="online-name" placeholder="表示名" maxlength="16" style="width:95px;">
@@ -405,6 +406,7 @@
       <button class="seat-btn" id="seat-2-btn" style="display:none;">○ 白に座る</button>
       <button id="spectate-btn" style="display:none;">👁 観戦へ</button>
       <button id="card-bot-btn" style="background:#7c3aed; border-color:#a78bfa;">🤖 CPU追加</button>
+      <button id="card-bvb-btn" style="background:#b45309; border-color:#f59e0b;">⚔️ AI同士開始</button>
     </div>
   </div>
 </div>
@@ -452,7 +454,7 @@
   </div>
 </div>
 
-<canvas id="goban" width="600" height="630"></canvas>
+<canvas id="goban" width="640" height="640"></canvas>
 
 <div class="overlay-banner" id="gameover-overlay">
   <div class="overlay-card">
@@ -468,7 +470,7 @@
   const canvas = document.getElementById('goban');
   const ctx = canvas.getContext('2d');
   let size = 19;
-  const padding = 30;
+  const padding = 36;
   let cellW = (canvas.width - padding * 2) / (size - 1);
   let cellH = (canvas.height - padding * 2) / (size - 1);
 
@@ -481,6 +483,7 @@
 
   const ORTHO_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const DIAG_DIRS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const COORD_LETTERS = 'ABCDEFGHJKLMNOPQRST';
 
   const NEXT_CARD_MAP = { 1: 3, 2: 2, 3: 1 };
   const SKILL_POOL = ['destroy', 'agehama', 'move', 'shield', 'swap'];
@@ -495,26 +498,24 @@
   const savedName = localStorage.getItem('igoPlayerName') || '';
   document.getElementById('online-name').value = savedName;
 
-  // オンライン状態
-  let myOnlineRole = 0; // 1: 黒, 2: 白, 0: 観戦
+  let myOnlineRole = 0;
   let onlinePlayers = { 1: null, 2: null };
+  let isServerBotVsBot = false;
   let lastResultShownKey = '';
 
-  // ゲーム状態
   let board = Array.from({ length: size }, () => Array(size).fill(0));
   let captures = { 1: 0, 2: 0 };
   let recentBoards = [];
   let lastMoves = { 1: null, 2: null };
   let turnMoves = [];
-  let shieldedStones = []; // ["x,y", ...]
+  let shieldedStones = [];
 
   let hands = { 1: [1, 2, 3], 2: [1, 2, 3] };
   let skillHands = { 1: ['destroy', 'move'], 2: ['agehama', 'shield'] };
   let skillUsedThisTurn = false;
 
-  // スキル選択中のUI状態
-  let activeSkillSlot = null; // 0 or 1 or null
-  let skillStepFirstCoord = null; // move や swap の1つ目の石座標 {x, y}
+  let activeSkillSlot = null;
+  let skillStepFirstCoord = null;
 
   let currentTurn = 1;
   let selectedCardIndex = null;
@@ -533,7 +534,6 @@
   let botActionTimer = null;
   let messageTimer = null;
 
-  // 琴風BGM＆効果音
   let audioCtx = null;
   let bgmEnabled = true;
   let bgmStarted = false;
@@ -564,30 +564,19 @@
     const osc2 = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     const filter = audioCtx.createBiquadFilter();
-
     osc1.type = 'triangle';
     osc2.type = 'sine';
     osc1.frequency.setValueAtTime(freq, now);
     osc2.frequency.setValueAtTime(freq * 2, now);
     osc1.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 0.15);
-
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(1800, now);
     filter.frequency.exponentialRampToValueAtTime(300, now + duration);
-
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(volume, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-    osc1.connect(filter);
-    osc2.connect(filter);
-    filter.connect(gain);
-    gain.connect(audioCtx.destination);
-
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + duration);
-    osc2.stop(now + duration);
+    osc1.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+    osc1.start(now); osc2.start(now); osc1.stop(now + duration); osc2.stop(now + duration);
   }
 
   function playStoneSound(isCapture = false) {
@@ -600,10 +589,8 @@
     osc.frequency.exponentialRampToValueAtTime(180, now + 0.045);
     gain.gain.setValueAtTime(0.28, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.055);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.055);
   }
 
   function playSkillSound() {
@@ -616,10 +603,8 @@
     osc.frequency.exponentialRampToValueAtTime(1040, now + 0.14);
     gain.gain.setValueAtTime(0.2, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.17);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.17);
   }
 
   function playBeepSound(freq = 880, dur = 0.09) {
@@ -631,10 +616,8 @@
     osc.frequency.setValueAtTime(freq, now);
     gain.gain.setValueAtTime(0.12, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.01);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur + 0.01);
   }
 
   document.getElementById('bgm-btn').addEventListener('click', (e) => {
@@ -656,7 +639,12 @@
   }
 
   function isOnlineMode() {
-    return getOpponentMode() === 'online';
+    const m = getOpponentMode();
+    return m === 'online' || m === 'bot_vs_bot';
+  }
+
+  function isBotVsBotMode() {
+    return getOpponentMode() === 'bot_vs_bot' || isServerBotVsBot;
   }
 
   function isBotMode() {
@@ -669,6 +657,7 @@
 
   function canControlCurrentTurn() {
     if (gameOver) return false;
+    if (isBotVsBotMode()) return false;
     if (isOnlineMode()) {
       return (myOnlineRole === 1 || myOnlineRole === 2) && currentTurn === myOnlineRole;
     }
@@ -685,7 +674,6 @@
   let activeRoomId = '';
 
   function isNoSkillLocked() {
-    // 対局中（gameOver === false）のみロックし、対局後（gameOver === true）は解除可能
     return Boolean(noSkillCardsSetting && !gameOver);
   }
 
@@ -730,7 +718,6 @@
     const rawName = document.getElementById('online-name').value.trim();
     if (rawName) localStorage.setItem('igoPlayerName', rawName);
 
-    // 別の部屋に移動したらチェックを外れた状態にする
     if (activeRoomId !== roomId) {
       activeRoomId = roomId;
       clearNoSkillLock();
@@ -746,7 +733,19 @@
     });
   }
 
-  // ===== Socket.IO イベント受信（オンライン対人戦） =====
+  function startServerBotVsBot() {
+    const roomId = document.getElementById('online-room').value.trim() || 'card_bvb';
+    activeRoomId = roomId;
+    const boardSize = parseInt(document.getElementById('board-size').value, 10);
+    socket.emit('cardJoinRoom', {
+      roomId,
+      playerName: document.getElementById('online-name').value.trim() || '観戦者',
+      preferredRole: 0,
+      settings: readCardSettingsFromUI()
+    });
+    socket.emit('cardStartBotVsBot', { boardSize });
+  }
+
   socket.on('cardAssigned', ({ role }) => {
     myOnlineRole = role;
     resetSkillSelection();
@@ -756,9 +755,16 @@
   });
 
   socket.on('cardState', (state) => {
-      const _hasBot = (state.players[1]?.id === 'BOT_CARD_AI') || (state.players[2]?.id === 'BOT_CARD_AI');
-      const _botBtn = document.getElementById('card-bot-btn');
-      if (_botBtn) _botBtn.textContent = _hasBot ? '🤖 CPU解除' : '🤖 CPU追加';
+    const p1Id = state.players?.[1]?.id || '';
+    const p2Id = state.players?.[2]?.id || '';
+    const hasSingleBot = p1Id.includes('BOT_CARD_AI') || p2Id.includes('BOT_CARD_AI');
+    isServerBotVsBot = p1Id.includes('BOT_CARD_BLACK') && p2Id.includes('BOT_CARD_WHITE');
+
+    const _botBtn = document.getElementById('card-bot-btn');
+    if (_botBtn) _botBtn.textContent = hasSingleBot ? '🤖 CPU解除' : '🤖 CPU追加';
+    const _bvbBtn = document.getElementById('card-bvb-btn');
+    if (_bvbBtn) _bvbBtn.textContent = isServerBotVsBot ? '⏹ AI同士停止' : '⚔️ AI同士開始';
+
     if (!isOnlineMode()) return;
 
     const srvBoardSize = state.settings.boardSize || (state.board ? state.board.length : 19);
@@ -766,7 +772,6 @@
     setBoardSize(srvBoardSize);
     gameOver = Boolean(state.gameOver);
     if (gameOver) {
-      // 対局終了後は自動で外せるようにする
       noSkillCardsSetting = false;
       document.getElementById('no-skill-checkbox').checked = false;
     } else if (!state.gameOver && state.currentTurn === 1 && state.remainingMoves === 0 && state.selectedCardIndex === null && !state.settings?.noSkillCards) {
@@ -803,12 +808,14 @@
     document.getElementById('cap-2').textContent = captures[2];
     document.getElementById('online-spec-badge').textContent = `👁 観戦: ${state.spectatorCount}人`;
 
-    const roleText = myOnlineRole === 1 ? '● 黒番で対局中' : myOnlineRole === 2 ? '○ 白番で対局中' : '👁 観戦中';
+    const roleText = isServerBotVsBot
+      ? '⚔️ AI同士対局中'
+      : myOnlineRole === 1 ? '● 黒番で対局中' : myOnlineRole === 2 ? '○ 白番で対局中' : '👁 観戦中';
     document.getElementById('online-role-badge').textContent = roleText;
 
-    document.getElementById('seat-1-btn').style.display = (myOnlineRole !== 1 && !state.players[1]) ? 'inline-block' : 'none';
-    document.getElementById('seat-2-btn').style.display = (myOnlineRole !== 2 && !state.players[2]) ? 'inline-block' : 'none';
-    document.getElementById('spectate-btn').style.display = (myOnlineRole === 1 || myOnlineRole === 2) ? 'inline-block' : 'none';
+    document.getElementById('seat-1-btn').style.display = (!isServerBotVsBot && myOnlineRole !== 1 && !state.players[1]) ? 'inline-block' : 'none';
+    document.getElementById('seat-2-btn').style.display = (!isServerBotVsBot && myOnlineRole !== 2 && !state.players[2]) ? 'inline-block' : 'none';
+    document.getElementById('spectate-btn').style.display = (!isServerBotVsBot && (myOnlineRole === 1 || myOnlineRole === 2)) ? 'inline-block' : 'none';
 
     if (gameOver && state.resultData) {
       const key = `${state.resultData.title}|${state.resultData.reason}`;
@@ -842,18 +849,10 @@
     if (type === 'beep') playBeepSound(660, 0.06);
   });
 
-  socket.on('cardToast', (msg) => {
-    if (isOnlineMode()) showMessage(msg);
-  });
+  socket.on('cardToast', (msg) => { if (isOnlineMode()) showMessage(msg); });
+  socket.on('cardError', (msg) => { if (isOnlineMode()) showMessage(msg); });
 
-  socket.on('cardError', (msg) => {
-    if (isOnlineMode()) showMessage(msg);
-  });
-
-  // ===== ローカル用ルール計算ロジック =====
-  function inBounds(x, y) {
-    return x >= 0 && x < size && y >= 0 && y < size;
-  }
+  function inBounds(x, y) { return x >= 0 && x < size && y >= 0 && y < size; }
 
   function getGroupAndLiberties(targetBoard, startX, startY) {
     const color = targetBoard[startY][startX];
@@ -862,20 +861,15 @@
     const liberties = new Set();
     const queue = [[startX, startY]];
     visited[startY][startX] = true;
-
     while (queue.length > 0) {
       const [cx, cy] = queue.shift();
       stones.push([cx, cy]);
-
       for (const [dx, dy] of ORTHO_DIRS) {
-        const nx = cx + dx;
-        const ny = cy + dy;
+        const nx = cx + dx, ny = cy + dy;
         if (!inBounds(nx, ny)) continue;
-        if (targetBoard[ny][nx] === 0) {
-          liberties.add(`${nx},${ny}`);
-        } else if (targetBoard[ny][nx] === color && !visited[ny][nx]) {
-          visited[ny][nx] = true;
-          queue.push([nx, ny]);
+        if (targetBoard[ny][nx] === 0) liberties.add(`${nx},${ny}`);
+        else if (targetBoard[ny][nx] === color && !visited[ny][nx]) {
+          visited[ny][nx] = true; queue.push([nx, ny]);
         }
       }
     }
@@ -884,39 +878,30 @@
 
   function evaluateMove(playerColor, x, y) {
     if (board[y][x] !== 0) return { ok: false, reason: 'occupied' };
-
     const nextBoard = board.map(row => [...row]);
     nextBoard[y][x] = playerColor;
     const opponent = playerColor === 1 ? 2 : 1;
     let capturedCount = 0;
-
     for (const [dx, dy] of ORTHO_DIRS) {
-      const nx = x + dx;
-      const ny = y + dy;
+      const nx = x + dx, ny = y + dy;
       if (!inBounds(nx, ny)) continue;
       if (nextBoard[ny][nx] === opponent) {
         const group = getGroupAndLiberties(nextBoard, nx, ny);
         if (group.liberties === 0) {
-          for (const [sx, sy] of group.stones) {
-            nextBoard[sy][sx] = 0;
-            capturedCount++;
-          }
+          for (const [sx, sy] of group.stones) { nextBoard[sy][sx] = 0; capturedCount++; }
         }
       }
     }
-
     const myGroup = getGroupAndLiberties(nextBoard, x, y);
     if (myGroup.liberties === 0) return { ok: false, reason: 'suicide' };
-
     const nextBoardStr = JSON.stringify(nextBoard);
     if (recentBoards.includes(nextBoardStr)) return { ok: false, reason: 'ko' };
-
     return { ok: true, nextBoard, capturedCount, myGroup, prevBoardStr: JSON.stringify(board) };
   }
 
   function renderHands() {
     const mode = getOpponentMode();
-    if (mode === 'online') {
+    if (isOnlineMode()) {
       const p1Name = onlinePlayers[1] ? onlinePlayers[1].name : '空き席';
       const p2Name = onlinePlayers[2] ? onlinePlayers[2].name : '空き席';
       document.getElementById('label-1').textContent = `● 黒番: ${p1Name}${myOnlineRole === 1 ? ' (自分)' : ''}`;
@@ -934,147 +919,82 @@
     document.getElementById('panel-2').classList.toggle('active-turn', currentTurn === 2 && !gameOver);
 
     const canAct = canControlCurrentTurn();
-
     for (const pId of [1, 2]) {
-      // 1. 手数カード描画
       const container = document.getElementById(`hand-${pId}`);
       container.innerHTML = '';
-
       hands[pId].forEach((val, idx) => {
         const btn = document.createElement('button');
         btn.className = 'card-btn';
         const isCurrentPlayer = (currentTurn === pId);
         const isSelected = isCurrentPlayer && (selectedCardIndex === idx);
         if (isSelected) btn.classList.add('selected');
-
-        const canClick = canAct && isCurrentPlayer && selectedCardIndex === null;
-        btn.disabled = !canClick;
-
-        const nextVal = NEXT_CARD_MAP[val];
-        btn.innerHTML = `
-          <span class="card-num">${val}</span>
-          <span class="card-next">次→${nextVal}</span>
-        `;
-
+        btn.disabled = !(canAct && isCurrentPlayer && selectedCardIndex === null);
+        btn.innerHTML = `<span class="card-num">${val}</span><span class="card-next">次→${NEXT_CARD_MAP[val]}</span>`;
         btn.addEventListener('click', () => {
           initAudio();
-          if (isOnlineMode()) {
-            socket.emit('cardSelectNumber', idx);
-          } else {
-            selectCardLocal(pId, idx);
-          }
+          if (isOnlineMode()) socket.emit('cardSelectNumber', idx);
+          else selectCardLocal(pId, idx);
         });
-
         container.appendChild(btn);
       });
 
-      // 2. スキルカード描画
       const skillContainer = document.getElementById(`skill-${pId}`);
       skillContainer.innerHTML = '';
-
       (skillHands[pId] || []).forEach((skillId, sIdx) => {
         const meta = SKILL_META[skillId] || { name: skillId, desc: '' };
         const btn = document.createElement('button');
         btn.className = 'skill-btn';
-        const isCurrentPlayer = (currentTurn === pId);
-        const isSkillActive = isCurrentPlayer && (activeSkillSlot === sIdx);
-        if (isSkillActive) btn.classList.add('active-skill');
-
-        // 手数カード選択済み＆残り手数1以上＆今ターン未使用＆スキル禁止OFFならクリック可能
-        const canUseSkill = !isNoSkillLocked() && canAct && isCurrentPlayer && selectedCardIndex !== null && remainingMoves > 0 && !skillUsedThisTurn;
-        btn.disabled = !canUseSkill;
-
-        btn.innerHTML = `
-          <span class="skill-title">${meta.name}</span>
-          <span class="skill-desc">${meta.desc}</span>
-        `;
-
-        btn.addEventListener('click', () => {
-          initAudio();
-          toggleSkillSlot(sIdx);
-        });
-
+        if (currentTurn === pId && activeSkillSlot === sIdx) btn.classList.add('active-skill');
+        btn.disabled = !(!isNoSkillLocked() && canAct && currentTurn === pId && selectedCardIndex !== null && remainingMoves > 0 && !skillUsedThisTurn);
+        btn.innerHTML = `<span class="skill-title">${meta.name}</span><span class="skill-desc">${meta.desc}</span>`;
+        btn.addEventListener('click', () => { initAudio(); toggleSkillSlot(sIdx); });
         skillContainer.appendChild(btn);
       });
     }
 
     document.getElementById('pass-btn').disabled = !canAct;
-    const canvasLocked = !canAct || selectedCardIndex === null || remainingMoves <= 0;
-    canvas.classList.toggle('locked', canvasLocked);
+    canvas.classList.toggle('locked', !canAct || selectedCardIndex === null || remainingMoves <= 0);
   }
 
   function toggleSkillSlot(slotIdx) {
-    if (isNoSkillLocked()) {
-      showMessage('お互いスキルカードを使わない設定です');
-      return;
-    }
+    if (isNoSkillLocked()) { showMessage('お互いスキルカードを使わない設定です'); return; }
     if (!canControlCurrentTurn() || selectedCardIndex === null || remainingMoves <= 0 || skillUsedThisTurn) return;
-
-    if (activeSkillSlot === slotIdx) {
-      resetSkillSelection();
-    } else {
+    if (activeSkillSlot === slotIdx) resetSkillSelection();
+    else {
       const skillId = skillHands[currentTurn][slotIdx];
-      if (skillId === 'agehama' && captures[currentTurn] < 1) {
-        showMessage('アゲハマが1個以上ないと使えません');
-        return;
-      }
+      if (skillId === 'agehama' && captures[currentTurn] < 1) { showMessage('アゲハマが1個以上ないと使えません'); return; }
       activeSkillSlot = slotIdx;
       skillStepFirstCoord = null;
       document.getElementById('cancel-skill-btn').style.display = 'inline-block';
       playBeepSound(780, 0.06);
     }
-    renderHands();
-    updateStatusText();
-    draw();
+    renderHands(); updateStatusText(); draw();
   }
 
   function updateStatusText() {
     if (gameOver) return;
     const colorName = currentTurn === 1 ? '黒' : '白';
     const statusEl = document.getElementById('turn-status');
-
+    if (isBotVsBotMode()) {
+      statusEl.textContent = `⚔️ AI同士対局中（${size}路）：${colorName}AIのターン（残り ${remainingMoves} 手）`;
+      return;
+    }
     if (isOnlineMode() && myOnlineRole === 0) {
       statusEl.textContent = `観戦中：現在 ${colorName} のターン（残り ${remainingMoves} 手）`;
       return;
     }
-
     if (isOnlineMode() && currentTurn !== myOnlineRole) {
       statusEl.textContent = '相手のターン：相手がカードと着手を考えています...';
       return;
     }
-
     if (isBotTurn()) {
-      statusEl.textContent = selectedCardIndex === null
-        ? '白（Bot）が手札を選択中...'
-        : `白（Bot）の手番：残り ${remainingMoves} 手`;
+      statusEl.textContent = selectedCardIndex === null ? '白（Bot）が手札を選択中...' : `白（Bot）の手番：残り ${remainingMoves} 手`;
       return;
     }
-
     if (selectedCardIndex === null) {
       statusEl.textContent = `${colorName}のターン：まず①手数カード（1・2・3）を選んでください`;
       return;
     }
-
-    if (activeSkillSlot !== null) {
-      const skillId = skillHands[currentTurn][activeSkillSlot];
-      if (skillId === 'destroy') {
-        statusEl.textContent = '💥【石破壊】破壊したい「相手の石」をクリックしてください（1手消費）';
-      } else if (skillId === 'agehama') {
-        statusEl.textContent = '♻️【アゲハマ打ち】相手の石を打ち込む「空点」をクリックしてください（1手消費）';
-      } else if (skillId === 'move') {
-        statusEl.textContent = !skillStepFirstCoord
-          ? '🍃【石移動 1/2】移動させたい「自分の石」をクリックしてください'
-          : '🍃【石移動 2/2】移動先の「空点」をクリックしてください（1手消費）';
-      } else if (skillId === 'shield') {
-        statusEl.textContent = '🛡️【守護結界】守護したい「自分の石」をクリックしてください（1手消費）';
-      } else if (skillId === 'swap') {
-        statusEl.textContent = !skillStepFirstCoord
-          ? '🔄【位置交換 1/2】入れ替える「自分の石」をクリックしてください'
-          : '🔄【位置交換 2/2】入れ替える「相手の石」をクリックしてください（1手消費）';
-      }
-      return;
-    }
-
     statusEl.textContent = `${colorName}のターン：盤面に打つか、②スキルカードを使用（残り ${remainingMoves} 手）`;
   }
 
@@ -1084,458 +1004,100 @@
     selectedCardIndex = slotIndex;
     remainingMoves = cardValue;
     hands[playerColor][slotIndex] = NEXT_CARD_MAP[cardValue];
-
     playBeepSound(660, 0.06);
-    renderHands();
-    updateStatusText();
+    renderHands(); updateStatusText();
   }
 
   function endTurnLocal(wasPass = false) {
     if (gameOver) return;
     clearTimeout(botActionTimer);
     resetSkillSelection();
-
-    if (wasPass) {
-      consecutivePasses++;
-      if (consecutivePasses >= 2) {
-        finishGameLocal('双方パスにより終局しました', `アゲハマ 黒:${captures[1]} / 白:${captures[2]}`);
-        return;
-      }
-    } else {
-      consecutivePasses = 0;
+    if (wasPass && ++consecutivePasses >= 2) {
+      finishGameLocal('双方パスにより終局しました', `アゲハマ 黒:${captures[1]} / 白:${captures[2]}`);
+      return;
     }
-
-    const nextTurn = currentTurn === 1 ? 2 : 1;
-    shieldedStones = shieldedStones.filter(key => {
-      const [sx, sy] = key.split(',').map(Number);
-      return board[sy] && board[sy][sx] !== nextTurn;
-    });
-
-    currentTurn = nextTurn;
-    selectedCardIndex = null;
-    remainingMoves = 0;
-    turnMoves = [];
-    skillUsedThisTurn = false;
-
-    if (byoyomiSecondsSetting > 0) {
-      playerTimers[currentTurn].timeLeft = byoyomiSecondsSetting;
-    }
+    if (!wasPass) consecutivePasses = 0;
+    currentTurn = currentTurn === 1 ? 2 : 1;
+    selectedCardIndex = null; remainingMoves = 0; turnMoves = []; skillUsedThisTurn = false;
+    if (byoyomiSecondsSetting > 0) playerTimers[currentTurn].timeLeft = byoyomiSecondsSetting;
     lastTimerTick = performance.now();
-
-    renderHands();
-    updateStatusText();
-    draw();
-
+    renderHands(); updateStatusText(); draw();
     if (isBotTurn()) scheduleBotTurn();
   }
 
   function placeStoneLocal(playerColor, x, y) {
-    if (gameOver || playerColor !== currentTurn) return false;
-    if (selectedCardIndex === null || remainingMoves <= 0) {
-      if (!isBotTurn()) showMessage('先に手数カード（1・2・3）を選んでください');
-      return false;
-    }
-
+    if (gameOver || playerColor !== currentTurn || selectedCardIndex === null || remainingMoves <= 0) return false;
     const res = evaluateMove(playerColor, x, y);
-    if (!res.ok) {
-      if (!isBotTurn()) {
-        if (res.reason === 'suicide') showMessage('自殺手のため打てません');
-        if (res.reason === 'ko') showMessage('コウのためすぐには取り返せません');
-      }
-      return false;
-    }
-
-    recentBoards.push(res.prevBoardStr);
-    if (recentBoards.length > 2) recentBoards.shift();
-
-    board = res.nextBoard;
-    captures[playerColor] += res.capturedCount;
-    lastMoves[playerColor] = { x, y };
-    turnMoves.push({ x, y });
-
+    if (!res.ok) return false;
+    recentBoards.push(res.prevBoardStr); if (recentBoards.length > 2) recentBoards.shift();
+    board = res.nextBoard; captures[playerColor] += res.capturedCount;
+    lastMoves[playerColor] = { x, y }; turnMoves.push({ x, y });
     document.getElementById('cap-1').textContent = captures[1];
     document.getElementById('cap-2').textContent = captures[2];
-
     playStoneSound(res.capturedCount > 0);
     remainingMoves -= 1;
-
-    if (byoyomiSecondsSetting > 0) {
-      playerTimers[currentTurn].timeLeft = byoyomiSecondsSetting;
-    }
-
     draw();
-
-    if (remainingMoves <= 0) {
-      endTurnLocal(false);
-    } else {
-      renderHands();
-      updateStatusText();
-    }
+    if (remainingMoves <= 0) endTurnLocal(false);
+    else { renderHands(); updateStatusText(); }
     return true;
   }
 
   function executeSkillLocal(playerColor, skillSlot, target) {
     const skillId = skillHands[playerColor][skillSlot];
     const opponent = playerColor === 1 ? 2 : 1;
-    let log = '';
-
-    if (skillId === 'destroy') {
-      const { x, y } = target;
-      if (board[y][x] !== opponent) { showMessage('相手の石を選んでください'); return false; }
-      if (shieldedStones.includes(`${x},${y}`)) { showMessage('守護された石は破壊できません'); return false; }
-      board[y][x] = 0;
-      log = '💥【石破壊】相手の石を1つ破壊しました！';
-    } else if (skillId === 'agehama') {
-      const { x, y } = target;
-      if (captures[playerColor] < 1) { showMessage('アゲハマが足りません'); return false; }
-      if (board[y][x] !== 0) { showMessage('空点を選んでください'); return false; }
-      const nextBoard = board.map(r => [...r]);
-      nextBoard[y][x] = opponent;
-      let capturedOwnCount = 0;
-      for (const [dx, dy] of ORTHO_DIRS) {
-        const nx = x + dx, ny = y + dy;
-        if (inBounds(nx, ny) && nextBoard[ny][nx] === playerColor) {
-          const g = getGroupAndLiberties(nextBoard, nx, ny);
-          if (g.liberties === 0) {
-            for (const [sx, sy] of g.stones) {
-              nextBoard[sy][sx] = 0;
-              capturedOwnCount++;
-            }
-          }
-        }
-      }
-      const oppGroup = getGroupAndLiberties(nextBoard, x, y);
-      if (capturedOwnCount === 0 && oppGroup.liberties === 0) {
-        showMessage('呼吸点がないためそこには打てません');
-        return false;
-      }
-      captures[playerColor] -= 1;
-      if (capturedOwnCount > 0) {
-        captures[opponent] += capturedOwnCount;
-      }
-      board = nextBoard;
-      lastMoves[opponent] = { x, y };
-      turnMoves.push({ x, y });
-      log = '♻️【アゲハマ打ち】アゲハマを消費して相手の石を1つ打ちました！';
-    } else if (skillId === 'move') {
-      const { from, to } = target;
-      if (board[from.y][from.x] !== playerColor || board[to.y][to.x] !== 0) return false;
-      const nextBoard = board.map(r => [...r]);
-      nextBoard[from.y][from.x] = 0;
-      nextBoard[to.y][to.x] = playerColor;
-      let cap = 0;
-      for (const [dx, dy] of ORTHO_DIRS) {
-        const nx = to.x + dx, ny = to.y + dy;
-        if (inBounds(nx, ny) && nextBoard[ny][nx] === opponent) {
-          const g = getGroupAndLiberties(nextBoard, nx, ny);
-          if (g.liberties === 0) {
-            for (const [sx, sy] of g.stones) { nextBoard[sy][sx] = 0; cap++; }
-          }
-        }
-      }
-      if (getGroupAndLiberties(nextBoard, to.x, to.y).liberties === 0) {
-        showMessage('移動先が自殺手になるため移動できません');
-        return false;
-      }
-      board = nextBoard;
-      captures[playerColor] += cap;
-      lastMoves[playerColor] = { x: to.x, y: to.y };
-      turnMoves.push({ x: to.x, y: to.y });
-      log = '🍃【石移動】自分の石を移動しました！';
-    } else if (skillId === 'shield') {
-      const { x, y } = target;
-      if (board[y][x] !== playerColor) { showMessage('自分の石を選んでください'); return false; }
-      const key = `${x},${y}`;
-      if (!shieldedStones.includes(key)) shieldedStones.push(key);
-      log = '🛡️【守護結界】自分の石を守護しました！';
-    } else if (skillId === 'swap') {
-      const { own, opp } = target;
-      if (board[own.y][own.x] !== playerColor || board[opp.y][opp.x] !== opponent) return false;
-      if (shieldedStones.includes(`${opp.x},${opp.y}`)) { showMessage('守護された石は交換できません'); return false; }
-      const nextBoard = board.map(r => [...r]);
-      nextBoard[own.y][own.x] = opponent;
-      nextBoard[opp.y][opp.x] = playerColor;
-      if (getGroupAndLiberties(nextBoard, opp.x, opp.y).liberties === 0 ||
-          getGroupAndLiberties(nextBoard, own.x, own.y).liberties === 0) {
-        showMessage('入れ替えると呼吸点が0になる石があります');
-        return false;
-      }
-      board = nextBoard;
-      lastMoves[playerColor] = { x: opp.x, y: opp.y };
-      turnMoves.push({ x: opp.x, y: opp.y });
-      log = '🔄【位置交換】石の位置を入れ替えました！';
-    }
-
+    if (skillId === 'destroy' && board[target.y][target.x] === opponent && !shieldedStones.includes(`${target.x},${target.y}`)) {
+      board[target.y][target.x] = 0;
+    } else return false;
     skillHands[playerColor][skillSlot] = SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)];
-    skillUsedThisTurn = true;
-    remainingMoves -= 1;
-    resetSkillSelection();
-
-    document.getElementById('cap-1').textContent = captures[1];
-    document.getElementById('cap-2').textContent = captures[2];
-    playSkillSound();
-    showMessage(log);
-    draw();
-
-    if (remainingMoves <= 0) {
-      endTurnLocal(false);
-    } else {
-      renderHands();
-      updateStatusText();
-    }
+    skillUsedThisTurn = true; remainingMoves -= 1; resetSkillSelection();
+    playSkillSound(); draw();
+    if (remainingMoves <= 0) endTurnLocal(false);
+    else { renderHands(); updateStatusText(); }
     return true;
   }
 
   function handleBoardClickForSkill(x, y) {
     const skillId = skillHands[currentTurn][activeSkillSlot];
-    const opponent = currentTurn === 1 ? 2 : 1;
-
     if (skillId === 'destroy' || skillId === 'agehama' || skillId === 'shield') {
-      const target = { x, y };
-      if (isOnlineMode()) {
-        socket.emit('cardUseSkill', { skillSlot: activeSkillSlot, target });
-        resetSkillSelection();
-      } else {
-        executeSkillLocal(currentTurn, activeSkillSlot, target);
-      }
-      return;
+      if (isOnlineMode()) { socket.emit('cardUseSkill', { skillSlot: activeSkillSlot, target: { x, y } }); resetSkillSelection(); }
+      else executeSkillLocal(currentTurn, activeSkillSlot, { x, y });
     }
-
-    if (skillId === 'move') {
-      if (!skillStepFirstCoord) {
-        if (board[y][x] !== currentTurn) {
-          showMessage('まず移動させたい「自分の石」をクリックしてください');
-          return;
-        }
-        skillStepFirstCoord = { x, y };
-        playBeepSound(920, 0.05);
-        updateStatusText();
-        draw();
-      } else {
-        if (board[y][x] === currentTurn) {
-          skillStepFirstCoord = { x, y };
-          updateStatusText();
-          draw();
-          return;
-        }
-        if (board[y][x] !== 0) {
-          showMessage('移動先は「空点」をクリックしてください');
-          return;
-        }
-        const target = { from: skillStepFirstCoord, to: { x, y } };
-        if (isOnlineMode()) {
-          socket.emit('cardUseSkill', { skillSlot: activeSkillSlot, target });
-          resetSkillSelection();
-        } else {
-          executeSkillLocal(currentTurn, activeSkillSlot, target);
-        }
-      }
-      return;
-    }
-
-    if (skillId === 'swap') {
-      if (!skillStepFirstCoord) {
-        if (board[y][x] !== currentTurn) {
-          showMessage('まず入れ替える「自分の石」をクリックしてください');
-          return;
-        }
-        skillStepFirstCoord = { x, y };
-        playBeepSound(920, 0.05);
-        updateStatusText();
-        draw();
-      } else {
-        if (board[y][x] === currentTurn) {
-          skillStepFirstCoord = { x, y };
-          updateStatusText();
-          draw();
-          return;
-        }
-        if (board[y][x] !== opponent) {
-          showMessage('次に入れ替える「相手の石」をクリックしてください');
-          return;
-        }
-        const target = { own: skillStepFirstCoord, opp: { x, y } };
-        if (isOnlineMode()) {
-          socket.emit('cardUseSkill', { skillSlot: activeSkillSlot, target });
-          resetSkillSelection();
-        } else {
-          executeSkillLocal(currentTurn, activeSkillSlot, target);
-        }
-      }
-    }
-  }
-
-  // Bot思考
-  function getGroupIdMap(targetBoard) {
-    const map = Array.from({ length: size }, () => Array(size).fill(-1));
-    let id = 0;
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (targetBoard[y][x] !== 0 && map[y][x] === -1) {
-          const color = targetBoard[y][x];
-          const q = [[x, y]];
-          map[y][x] = id;
-          while (q.length > 0) {
-            const [cx, cy] = q.shift();
-            for (const [dx, dy] of ORTHO_DIRS) {
-              const nx = cx + dx, ny = cy + dy;
-              if (inBounds(nx, ny) && targetBoard[ny][nx] === color && map[ny][nx] === -1) {
-                map[ny][nx] = id;
-                q.push([nx, ny]);
-              }
-            }
-          }
-          id++;
-        }
-      }
-    }
-    return map;
-  }
-
-  function chooseBestBotMove() {
-    const botColor = 2;
-    const oppColor = 1;
-    const groupMap = getGroupIdMap(board);
-    let bestMoves = [];
-    let bestScore = -Infinity;
-
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (board[y][x] !== 0) continue;
-        const evalRes = evaluateMove(botColor, x, y);
-        if (!evalRes.ok) continue;
-
-        let score = 0;
-        if (evalRes.capturedCount > 0) score += 160 * evalRes.capturedCount;
-
-        const adjOwnGroups = new Set();
-        for (const [dx, dy] of ORTHO_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === botColor) {
-            adjOwnGroups.add(groupMap[ny][nx]);
-            const beforeG = getGroupAndLiberties(board, nx, ny);
-            if (beforeG.liberties === 1 && evalRes.myGroup.liberties >= 2) score += 120 + beforeG.stones.length * 14;
-            else if (beforeG.liberties === 2 && evalRes.myGroup.liberties >= 3) score += 55;
-          }
-        }
-        if (adjOwnGroups.size >= 2) score += 65;
-
-        const adjOppGroups = new Set();
-        for (const [dx, dy] of ORTHO_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === oppColor) {
-            adjOppGroups.add(groupMap[ny][nx]);
-            const afterOpp = getGroupAndLiberties(evalRes.nextBoard, nx, ny);
-            if (afterOpp.liberties === 1) score += 70 + afterOpp.stones.length * 10;
-            else if (afterOpp.liberties === 2) score += 35;
-          }
-        }
-        if (adjOppGroups.size >= 2) score += 75;
-
-        for (const [dx, dy] of DIAG_DIRS) {
-          const nx = x + dx, ny = y + dy;
-          if (inBounds(nx, ny) && board[ny][nx] === botColor) score += 8;
-        }
-
-        const distEdgeX = Math.min(x, size - 1 - x);
-        const distEdgeY = Math.min(y, size - 1 - y);
-        if (distEdgeX >= 2 && distEdgeX <= 4 && distEdgeY >= 2 && distEdgeY <= 4) score += 12;
-        else if (distEdgeX === 0 || distEdgeY === 0) score -= 10;
-
-        score += Math.random() * 6;
-        if (score > bestScore) {
-          bestScore = score;
-          bestMoves = [{ x, y }];
-        }
-      }
-    }
-    return bestMoves.length > 0 ? bestMoves[0] : null;
   }
 
   function scheduleBotTurn() {
     clearTimeout(botActionTimer);
     botActionTimer = setTimeout(() => {
       if (gameOver || !isBotTurn()) return;
-
       let bestSlot = 0;
-      let maxVal = -1;
-      hands[2].forEach((val, idx) => {
-        if (val > maxVal) { maxVal = val; bestSlot = idx; }
-      });
-      if (Math.random() < 0.35) bestSlot = Math.floor(Math.random() * hands[2].length);
-
+      hands[2].forEach((val, idx) => { if (val > hands[2][bestSlot]) bestSlot = idx; });
       selectCardLocal(2, bestSlot);
-
-      const stepBotMove = () => {
+      const step = () => {
         if (gameOver || !isBotTurn() || remainingMoves <= 0) return;
-
-        // たまに破壊スキルを使う
-        if (!isNoSkillLocked() && !skillUsedThisTurn && Math.random() < 0.35) {
-          const destroyIdx = skillHands[2].indexOf('destroy');
-          if (destroyIdx !== -1) {
-            const oppStones = [];
-            for (let y = 0; y < size; y++) {
-              for (let x = 0; x < size; x++) {
-                if (board[y][x] === 1 && !shieldedStones.includes(`${x},${y}`)) oppStones.push({ x, y });
-              }
-            }
-            if (oppStones.length > 0) {
-              const target = oppStones[Math.floor(Math.random() * oppStones.length)];
-              executeSkillLocal(2, destroyIdx, target);
-              if (!gameOver && isBotTurn() && remainingMoves > 0) {
-                botActionTimer = setTimeout(stepBotMove, 400);
-              }
-              return;
-            }
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+          if (board[y][x] === 0 && evaluateMove(2, x, y).ok) {
+            placeStoneLocal(2, x, y);
+            if (!gameOver && isBotTurn() && remainingMoves > 0) botActionTimer = setTimeout(step, 350);
+            return;
           }
         }
-
-        const move = chooseBestBotMove();
-        if (!move) {
-          endTurnLocal(true);
-          return;
-        }
-        placeStoneLocal(2, move.x, move.y);
-        if (!gameOver && isBotTurn() && remainingMoves > 0) {
-          botActionTimer = setTimeout(stepBotMove, 380);
-        }
+        endTurnLocal(true);
       };
-
-      botActionTimer = setTimeout(stepBotMove, 420);
-    }, 450);
+      botActionTimer = setTimeout(step, 380);
+    }, 420);
   }
 
-  // 秒読みタイマー更新ループ
   let lastBeepSec = -1;
   function timerLoop(now) {
     const dt = (now - lastTimerTick) / 1000;
     lastTimerTick = now;
-
     if (!isOnlineMode() && !gameOver && byoyomiSecondsSetting > 0) {
       const t = playerTimers[currentTurn];
       t.timeLeft -= dt;
-
-      const ceilSec = Math.ceil(t.timeLeft);
-      if (ceilSec <= 5 && ceilSec >= 1 && ceilSec !== lastBeepSec) {
-        lastBeepSec = ceilSec;
-        playBeepSound(ceilSec <= 3 ? 1040 : 780, 0.08);
-      }
-
       if (t.timeLeft <= 0) {
-        t.lives -= 1;
-        lastBeepSec = -1;
-        if (t.lives <= 0) {
-          const loser = currentTurn === 1 ? '黒' : '白';
-          const winner = currentTurn === 1 ? '白' : '黒';
-          finishGameLocal(`${winner}の勝ち！`, `${loser}の秒読みがすべて切れました`);
-        } else {
-          t.timeLeft = byoyomiSecondsSetting;
-          playBeepSound(520, 0.2);
-          showMessage(`${currentTurn === 1 ? '黒' : '白'}の秒読み消費！残り${t.lives}回`);
-        }
+        if (--t.lives <= 0) finishGameLocal(`${currentTurn === 1 ? '白' : '黒'}の勝ち！`, '秒読み切れ');
+        else t.timeLeft = byoyomiSecondsSetting;
       }
     }
-
     renderTimers();
     requestAnimationFrame(timerLoop);
   }
@@ -1543,25 +1105,15 @@
   function renderTimers() {
     for (const pId of [1, 2]) {
       const el = document.getElementById(`timer-${pId}`);
-      if (byoyomiSecondsSetting === 0) {
-        el.textContent = '⏱ 無制限';
-        el.classList.remove('urgent');
-        continue;
-      }
+      if (byoyomiSecondsSetting === 0) { el.textContent = '⏱ 無制限'; continue; }
       const t = playerTimers[pId];
-      const dispSec = Math.max(0, t.timeLeft).toFixed(1);
-      el.textContent = `⏱ ${dispSec}秒 (残${t.lives}回)`;
-      const isUrgent = (currentTurn === pId && !gameOver && t.timeLeft <= 5.0);
-      el.classList.toggle('urgent', isUrgent);
+      el.textContent = `⏱ ${Math.max(0, t.timeLeft).toFixed(1)}秒 (残${t.lives}回)`;
+      el.classList.toggle('urgent', currentTurn === pId && !gameOver && t.timeLeft <= 5.0);
     }
   }
 
   function finishGameLocal(title, reason) {
-    gameOver = true;
-    clearNoSkillLock();
-    clearTimeout(botActionTimer);
-    resetSkillSelection();
-    renderHands();
+    gameOver = true; clearNoSkillLock(); clearTimeout(botActionTimer); resetSkillSelection(); renderHands();
     document.getElementById('gameover-title').textContent = title;
     document.getElementById('gameover-reason').textContent = reason;
     document.getElementById('gameover-overlay').style.display = 'flex';
@@ -1571,83 +1123,51 @@
     ctx.fillStyle = '#dcb35c';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // 外周座標
+    ctx.fillStyle = '#3f2e18';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < size; i++) {
+      const pos = padding + i * cellW;
+      const lbl = COORD_LETTERS[i] || String(i + 1);
+      ctx.fillText(lbl, pos, padding - 18);
+      ctx.fillText(String(size - i), 14, pos);
+    }
+
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 1;
     for (let i = 0; i < size; i++) {
-      ctx.beginPath();
-      ctx.moveTo(padding, padding + i * cellH);
-      ctx.lineTo(canvas.width - padding, padding + i * cellH);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(padding + i * cellW, padding);
-      ctx.lineTo(padding + i * cellW, canvas.height - padding);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(padding, padding + i * cellH); ctx.lineTo(canvas.width - padding, padding + i * cellH); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(padding + i * cellW, padding); ctx.lineTo(padding + i * cellW, canvas.height - padding); ctx.stroke();
     }
 
     const stars = size === 19 ? [3, 9, 15] : size === 13 ? [3, 6, 9] : size === 9 ? [2, 4, 6] : [];
     ctx.fillStyle = '#000';
-    for (const x of stars) {
-      for (const y of stars) {
-        ctx.beginPath();
-        ctx.arc(padding + x * cellW, padding + y * cellH, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    for (const x of stars) for (const y of stars) {
+      ctx.beginPath(); ctx.arc(padding + x * cellW, padding + y * cellH, 3.5, 0, Math.PI * 2); ctx.fill();
     }
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (board[y][x] === 0) continue;
-        const cx = padding + x * cellW;
-        const cy = padding + y * cellH;
-        const radius = cellW * 0.47;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      if (board[y][x] === 0) continue;
+      const cx = padding + x * cellW, cy = padding + y * cellH, radius = cellW * 0.46;
+      ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fillStyle = board[y][x] === 1 ? '#111' : '#fff';
+      ctx.fill(); ctx.strokeStyle = '#333'; ctx.stroke();
 
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = board[y][x] === 1 ? '#111' : '#fff';
-        ctx.fill();
-        ctx.strokeStyle = '#333';
-        ctx.stroke();
-
-        // 守護結界リング表示
-        if (shieldedStones.includes(`${x},${y}`)) {
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius * 0.78, 0, Math.PI * 2);
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-          ctx.lineWidth = 1;
-        }
-
-        // スキル1段階目選択中の石ハイライト
-        if (skillStepFirstCoord && skillStepFirstCoord.x === x && skillStepFirstCoord.y === y) {
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius * 0.85, 0, Math.PI * 2);
-          ctx.strokeStyle = '#facc15';
-          ctx.lineWidth = 3;
-          ctx.stroke();
-          ctx.lineWidth = 1;
-        }
-
-        const turnIdx = turnMoves.findIndex(m => m.x === x && m.y === y);
-        if (turnIdx !== -1) {
-          ctx.fillStyle = board[y][x] === 1 ? '#facc15' : '#7c3aed';
-          ctx.font = 'bold 13px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(turnIdx + 1), cx, cy);
-        } else {
-          const isBlackLast = lastMoves[1] && lastMoves[1].x === x && lastMoves[1].y === y;
-          const isWhiteLast = lastMoves[2] && lastMoves[2].x === x && lastMoves[2].y === y;
-          if (isBlackLast || isWhiteLast) {
-            ctx.beginPath();
-            ctx.arc(cx, cy, radius * 0.35, 0, Math.PI * 2);
-            ctx.strokeStyle = board[y][x] === 1 ? '#fff' : '#000';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.lineWidth = 1;
-          }
-        }
+      if (shieldedStones.includes(`${x},${y}`)) {
+        ctx.beginPath(); ctx.arc(cx, cy, radius * 0.78, 0, Math.PI * 2);
+        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.lineWidth = 1;
+      }
+      const turnIdx = turnMoves.findIndex(m => m.x === x && m.y === y);
+      if (turnIdx !== -1) {
+        ctx.fillStyle = board[y][x] === 1 ? '#facc15' : '#7c3aed';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(turnIdx + 1), cx, cy);
+      } else if ((lastMoves[1] && lastMoves[1].x === x && lastMoves[1].y === y) || (lastMoves[2] && lastMoves[2].x === x && lastMoves[2].y === y)) {
+        ctx.beginPath(); ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
+        ctx.strokeStyle = board[y][x] === 1 ? '#fff' : '#000'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
       }
     }
   }
@@ -1656,107 +1176,58 @@
     initAudio();
     if (!canControlCurrentTurn()) return;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const clickX = (e.clientX - rect.left) * scaleX;
-    const clickY = (e.clientY - rect.top) * scaleY;
-
-    const x = Math.round((clickX - padding) / cellW);
-    const y = Math.round((clickY - padding) / cellH);
+    const x = Math.round(((e.clientX - rect.left) * (canvas.width / rect.width) - padding) / cellW);
+    const y = Math.round(((e.clientY - rect.top) * (canvas.height / rect.height) - padding) / cellH);
     if (!inBounds(x, y)) return;
-
-    if (activeSkillSlot !== null) {
-      handleBoardClickForSkill(x, y);
-      return;
-    }
-
-    if (isOnlineMode()) {
-      socket.emit('cardPlayMove', { x, y });
-    } else {
-      placeStoneLocal(currentTurn, x, y);
-    }
+    if (activeSkillSlot !== null) { handleBoardClickForSkill(x, y); return; }
+    if (isOnlineMode()) socket.emit('cardPlayMove', { x, y });
+    else placeStoneLocal(currentTurn, x, y);
   });
 
-  document.getElementById('cancel-skill-btn').addEventListener('click', () => {
-    resetSkillSelection();
-    renderHands();
-    updateStatusText();
-    draw();
-  });
-
+  document.getElementById('cancel-skill-btn').addEventListener('click', () => { resetSkillSelection(); renderHands(); updateStatusText(); draw(); });
   document.getElementById('pass-btn').addEventListener('click', () => {
     initAudio();
     if (!canControlCurrentTurn()) return;
-    if (isOnlineMode()) {
-      socket.emit('cardPass');
-    } else {
-      showMessage(`${currentTurn === 1 ? '黒' : '白'}がパスしました`);
-      endTurnLocal(true);
-    }
+    if (isOnlineMode()) socket.emit('cardPass');
+    else endTurnLocal(true);
   });
 
-  document.getElementById('online-join-btn').addEventListener('click', () => {
-    initAudio();
-    connectCardOnlineRoom();
-  });
+  document.getElementById('online-join-btn').addEventListener('click', () => { initAudio(); connectCardOnlineRoom(); });
   document.getElementById('seat-1-btn').addEventListener('click', () => socket.emit('cardSwitchRole', 1));
   document.getElementById('seat-2-btn').addEventListener('click', () => socket.emit('cardSwitchRole', 2));
   document.getElementById('spectate-btn').addEventListener('click', () => socket.emit('cardSwitchRole', 0));
+  document.getElementById('card-bot-btn').addEventListener('click', () => socket.emit('cardToggleBot'));
+  document.getElementById('card-bvb-btn').addEventListener('click', () => {
+    initAudio();
+    if (isServerBotVsBot) socket.emit('cardStopBotVsBot');
+    else startServerBotVsBot();
+  });
 
   function startNewGame() {
+    if (isBotVsBotMode()) {
+      startServerBotVsBot();
+      return;
+    }
     if (isOnlineMode()) {
       resetSkillSelection();
       socket.emit('cardNewGame', readCardSettingsFromUI());
       return;
     }
-
-    clearTimeout(botActionTimer);
-    resetSkillSelection();
+    clearTimeout(botActionTimer); resetSkillSelection();
     setBoardSize(parseInt(document.getElementById('board-size').value, 10));
     board = Array.from({ length: size }, () => Array(size).fill(0));
-    captures = { 1: 0, 2: 0 };
-    recentBoards = [];
-    lastMoves = { 1: null, 2: null };
-    turnMoves = [];
-    shieldedStones = [];
-
+    captures = { 1: 0, 2: 0 }; recentBoards = []; lastMoves = { 1: null, 2: null }; turnMoves = []; shieldedStones = [];
     hands = { 1: [1, 2, 3], 2: [1, 2, 3] };
-    skillHands = {
-      1: [SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)], SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)]],
-      2: [SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)], SKILL_POOL[Math.floor(Math.random() * SKILL_POOL.length)]]
-    };
-    skillUsedThisTurn = false;
-
-    currentTurn = 1;
-    selectedCardIndex = null;
-    remainingMoves = 0;
-    consecutivePasses = 0;
-    const wasGameOver = gameOver;
+    skillHands = { 1: [SKILL_POOL[0], SKILL_POOL[2]], 2: [SKILL_POOL[1], SKILL_POOL[3]] };
+    skillUsedThisTurn = false; currentTurn = 1; selectedCardIndex = null; remainingMoves = 0; consecutivePasses = 0;
     gameOver = false;
-    lastBeepSec = -1;
-
-    noSkillCardsSetting = wasGameOver
-      ? Boolean(document.getElementById('no-skill-checkbox').checked)
-      : Boolean(noSkillCardsSetting || document.getElementById('no-skill-checkbox').checked);
-    syncNoSkillCheckboxUI();
     byoyomiSecondsSetting = parseInt(document.getElementById('byoyomi-sec').value, 10);
     byoyomiLivesSetting = parseInt(document.getElementById('byoyomi-count').value, 10);
-
-    playerTimers = {
-      1: { timeLeft: byoyomiSecondsSetting, lives: byoyomiLivesSetting },
-      2: { timeLeft: byoyomiSecondsSetting, lives: byoyomiLivesSetting }
-    };
+    playerTimers = { 1: { timeLeft: byoyomiSecondsSetting, lives: byoyomiLivesSetting }, 2: { timeLeft: byoyomiSecondsSetting, lives: byoyomiLivesSetting } };
     lastTimerTick = performance.now();
-
-    document.getElementById('cap-1').textContent = '0';
-    document.getElementById('cap-2').textContent = '0';
+    document.getElementById('cap-1').textContent = '0'; document.getElementById('cap-2').textContent = '0';
     document.getElementById('gameover-overlay').style.display = 'none';
-    document.getElementById('message-box').textContent = '';
-
-    renderHands();
-    updateStatusText();
-    renderTimers();
-    draw();
+    renderHands(); updateStatusText(); renderTimers(); draw();
   }
 
   document.getElementById('restart-btn').addEventListener('click', () => { initAudio(); startNewGame(); });
@@ -1764,38 +1235,20 @@
 
   document.getElementById('opponent-mode').addEventListener('change', () => {
     clearNoSkillLock();
-    const online = isOnlineMode();
+    const mode = getOpponentMode();
+    const online = mode === 'online' || mode === 'bot_vs_bot';
     document.getElementById('online-box').classList.toggle('visible', online);
-    if (online) connectCardOnlineRoom();
+    if (mode === 'bot_vs_bot') startServerBotVsBot();
+    else if (mode === 'online') connectCardOnlineRoom();
     else startNewGame();
   });
 
-  document.getElementById('no-skill-checkbox').addEventListener('change', (e) => {
-    if (e.target.checked) {
-      noSkillCardsSetting = true;
-      syncNoSkillCheckboxUI();
-      if (isOnlineMode()) {
-        socket.emit('cardNewGame', readCardSettingsFromUI());
-      } else {
-        startNewGame();
-      }
-    } else if (isNoSkillLocked()) {
-      // 対局終了までは外せないロック
-      e.target.checked = true;
-      showMessage('対局終了まではチェックを外せません');
-    } else {
-      noSkillCardsSetting = false;
-      syncNoSkillCheckboxUI();
-    }
-  });
   document.getElementById('board-size').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-sec').addEventListener('change', startNewGame);
   document.getElementById('byoyomi-count').addEventListener('change', startNewGame);
 
-  // 初期表示時はオンライン対人戦として自動接続
   connectCardOnlineRoom();
   requestAnimationFrame(timerLoop);
-  document.getElementById('card-bot-btn')?.addEventListener('click', () => socket.emit('cardToggleBot'));
 </script>
 </body>
 </html>
