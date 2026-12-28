@@ -564,6 +564,20 @@ function hasAnyLegalMove(board, boardSize, color, recentBoards = null) {
   return false;
 }
 
+function countLegalMovesSampled(board, boardSize, color, maxCheck = 120) {
+  let count = 0;
+  let checked = 0;
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] !== 0) continue;
+      if (simulateBoardMove(board, boardSize, x, y, color, null)) count++;
+      checked++;
+      if (checked >= maxCheck) return count;
+    }
+  }
+  return count;
+}
+
 function evalOppBestCapture(board, boardSize, oppColor, limit = 24) {
   let maxCap = 0;
   const candCoords = buildCandidateCoords(board, boardSize, oppColor, limit);
@@ -1128,27 +1142,29 @@ function stepCardBotAction(roomId) {
   }
 
   if (!legalMoves.length) {
-    room.gameOver = true;
-    room.resultData = {
-      title: `${botColor === 1 ? '白' : '黒'}の勝ち！`,
-      reason: `CPUボット(${botColor === 1 ? '黒' : '白'})に打てる手がなくなりました`
-    };
-    broadcastCardState(roomId);
+    endCardTurnServer(roomId, true);
     return;
   }
 
   const { pointSize: eyeRegions } = findEyeRegions(room.board, boardSize, botColor);
   const baseOppCap = evalOppBestCapture(room.board, boardSize, oppColor, 20);
+  const baseOppLegal = countLegalMovesSampled(room.board, boardSize, oppColor, 120);
 
-  // ダメ詰まり（相手の打てる手を減らすだけの着手）は評価・除外の対象にしない
   const isEyeFillMove = (m) => {
     if (m.capturedCount > 0) return false;
     const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
-    return eyeSz >= 3 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
+    return eyeSz >= 2 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
   };
 
-  const guardedMoves = legalMoves.filter((m) => {
+  const doesReduceOppLegalMoves = (m) => {
+    if (m.capturedCount > 0) return false;
+    const nextOppLegal = countLegalMovesSampled(m.nextBoard, boardSize, oppColor, 120);
+    return nextOppLegal < baseOppLegal;
+  };
+
+  const preferredMoves = legalMoves.filter((m) => {
     if (isEyeFillMove(m)) return false;
+    if (doesReduceOppLegalMoves(m)) return false;
     const nextOppCap = evalOppBestCapture(m.nextBoard, boardSize, oppColor, 20);
     const netLoss = nextOppCap - m.capturedCount;
     if (nextOppCap >= 3 && netLoss >= 3) return false;
@@ -1156,9 +1172,12 @@ function stepCardBotAction(roomId) {
     return true;
   });
 
-  const nonEyeMoves = legalMoves.filter((m) => !isEyeFillMove(m));
-  const chosen = (guardedMoves.length ? guardedMoves : (nonEyeMoves.length ? nonEyeMoves : legalMoves))[0];
+  if (!preferredMoves.length) {
+    endCardTurnServer(roomId, true);
+    return;
+  }
 
+  const chosen = preferredMoves[0];
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y }; room.turnMoves.push({ x: chosen.x, y: chosen.y });
