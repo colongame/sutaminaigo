@@ -357,35 +357,74 @@ function endCardTurnServer(id,wasPass=false){const r=cardRooms[id];if(!r||r.game
   r.currentTurn=next;r.selectedCardIndex=null;r.remainingMoves=0;r.turnMoves=[];r.skillUsedThisTurn=false;
   if(r.settings.byoyomiSec>0)r.playerTimers[next].timeLeft=r.settings.byoyomiSec;r.lastTick=Date.now();broadcastCardState(id);
 }
-function stepCardBotAction(id){const r=cardRooms[id];if(!r||r.gameOver)return;const color=r.currentTurn;
-  if(!isCardBotId(r.seats[color]))return;
-  if(r.selectedCardIndex!==null&&r.remainingMoves<=0)return endCardTurnServer(id);
-  const n=r.settings.boardSize,pred=runCardBotInference(r,color);
-  const moves=evaluateSafeCandidates(r.board,n,color,r.recentBoards,pred,{maxDeep:n===19?32:n*n});
-  if(!moves.length)return endCardTurnServer(id,true);
-  if(r.selectedCardIndex===null){
-    // 1/2/3手の見込みを同じ安全手フィルターで評価する。
-    const base=r.board,baseLife=evaluateLifeAndDeath(base,n,color),baseTerr=computeTerritoryStats(base,n).terr;
-    const states=[{board:base,recent:[...r.recentBoards],gain:0,waste:0}];
-    for(let i=1;i<=3;i++){
-      const prev=states[i-1];const choices=evaluateSafeCandidates(prev.board,n,color,prev.recent,null,{maxDeep:n===19?16:n*n});
-      if(!choices.length){states.push({...prev,waste:prev.waste+1});continue;}
-      const m=choices[0];states.push({board:m.sim.nextBoard,recent:[...prev.recent,boardKey(prev.board)].slice(-2),gain:prev.gain+m.score,waste:prev.waste});
+function stepCardBotAction(roomId) {
+  const room = cardRooms[roomId];
+  if (!room || room.gameOver) return;
+  const botColor = room.currentTurn;
+  if (!isCardBotId(room.seats[botColor])) return;
+  const size = normalizeBoardSize(room.settings.boardSize, SIZE);
+  const pred = runCardBotInference(room, botColor);
+  const useModel = size === 9 && pred && pred.moveLogits && pred.cardLogits &&
+    pred.moveLogits.length >= size * size && pred.cardLogits.length >= 3;
+
+  // 9路は学習済みモデルを優先。教師の手をそのまま再現できるか検証する。
+  // pass_fc は学習されていないため使用しない。
+  if (room.selectedCardIndex === null) {
+    let slot = 0;
+    if (useModel) {
+      let best = -Infinity;
+      for (let i = 0; i < 3; i++) {
+        const v = Number(pred.cardLogits[i]);
+        if (Number.isFinite(v) && v > best) { best = v; slot = i; }
+      }
+    } else {
+      const values = room.hands[botColor];
+      slot = values.indexOf(Math.max(...values));
     }
-    let bestSlot=0,bestScore=-Infinity;
-    for(let slot=0;slot<3;slot++){
-      const val=r.hands[color][slot],s=states[val],terr=computeTerritoryStats(s.board,n).terr;
-      const delta=evaluateLifeAndDeath(s.board,n,color)-baseLife+((terr[color]-terr[other(color)])-(baseTerr[color]-baseTerr[other(color)]))*6;
-      const score=s.gain*.65+delta*.35-s.waste*500+(pred?.cardLogits?.[slot]||0)*2;
-      if(score>bestScore){bestScore=score;bestSlot=slot;}
-    }
-    const val=r.hands[color][bestSlot];r.selectedCardIndex=bestSlot;r.remainingMoves=val;r.hands[color][bestSlot]=NEXT_CARD_MAP[val];return broadcastCardState(id,'cardSound',{type:'beep'});
+    const value = room.hands[botColor][slot];
+    room.selectedCardIndex = slot;
+    room.remainingMoves = value;
+    room.hands[botColor][slot] = NEXT_CARD_MAP[value];
+    broadcastCardState(roomId, 'cardSound', { type: 'beep' });
+    return;
   }
-  const chosen=moves[0];r.recentBoards.push(boardKey(r.board));if(r.recentBoards.length>2)r.recentBoards.shift();
-  r.board=chosen.sim.nextBoard;r.captures[color]+=chosen.capturedCount;r.lastMoves[color]={x:chosen.x,y:chosen.y};r.turnMoves.push({x:chosen.x,y:chosen.y});r.remainingMoves--;
-  if(r.settings.byoyomiSec>0)r.playerTimers[color].timeLeft=r.settings.byoyomiSec;r.lastTick=Date.now();
-  io.to(`card_${id}`).emit('cardSound',{type:'stone',isCapture:chosen.capturedCount>0});
-  if(r.remainingMoves<=0)endCardTurnServer(id,false);else broadcastCardState(id);
+
+  let chosen = null;
+  let bestScore = -Infinity;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const sim = simulateBoardMove(room.board, size, x, y, botColor, room.recentBoards);
+      if (!sim) continue;
+      let score;
+      if (useModel) {
+        // 自殺手、コウ、占有点のみ除外。学習済み着手logitを直接比較。
+        score = Number(pred.moveLogits[y * size + x]);
+      } else {
+        score = sim.capturedCount * 35 +
+          evaluateLifeAndDeath(sim.nextBoard, size, botColor) * 0.5;
+        if (isOwnEye(room.board, size, x, y, botColor)) score -= 10000;
+        if (sim.myLibs === 1) score -= 80;
+      }
+      if (!Number.isFinite(score)) continue;
+      if (score > bestScore) { bestScore = score; chosen = { x, y, sim }; }
+    }
+  }
+  if (!chosen) return endCardTurnServer(roomId, true);
+  room.recentBoards.push(JSON.stringify(room.board));
+  if (room.recentBoards.length > 2) room.recentBoards.shift();
+  room.board = chosen.sim.nextBoard;
+  room.captures[botColor] += chosen.sim.capturedCount;
+  room.lastMoves[botColor] = { x: chosen.x, y: chosen.y };
+  room.turnMoves.push({ x: chosen.x, y: chosen.y });
+  room.remainingMoves -= 1;
+  if (room.settings.byoyomiSec > 0)
+    room.playerTimers[botColor].timeLeft = room.settings.byoyomiSec;
+  room.lastTick = Date.now();
+  io.to(`card_${roomId}`).emit('cardSound', {
+    type: 'stone', isCapture: chosen.sim.capturedCount > 0
+  });
+  if (room.remainingMoves <= 0) endCardTurnServer(roomId, false);
+  else broadcastCardState(roomId);
 }
 setInterval(()=>{
   const now=Date.now();
