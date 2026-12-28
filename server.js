@@ -1140,6 +1140,7 @@ function stepCardBotAction(roomId) {
   const { pointSize: eyeRegions } = findEyeRegions(room.board, boardSize, botColor);
   const baseOppCap = evalOppBestCapture(room.board, boardSize, oppColor, 20);
 
+  // ダメ詰まり（相手の打てる手を減らすだけの着手）は評価・除外の対象にしない
   const isEyeFillMove = (m) => {
     if (m.capturedCount > 0) return false;
     const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
