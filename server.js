@@ -1,3 +1,4 @@
+// SUPERKO_ALL_HISTORY_ENABLED: 過去全盤面を記録し、同一盤面への着手を禁止。
 'use strict';
 const express = require('express');
 const http = require('http');
@@ -260,7 +261,7 @@ function evaluateSafeCandidates(board,n,color,recent,pred,options={}) {
   const shortlist=preliminary.slice(0,maxDeep);
   const opp=other(color),recentBefore=recent||[];
   for(const m of shortlist){
-    const recentAfter=[...recentBefore,boardKey(board)].slice(-2);
+    const recentAfter=[...recentBefore, boardKey(board)];
     const freedom=compareOpponentFreedom(board,m.sim.nextBoard,n,opp,recentBefore,recentAfter);
     m.freedom=freedom;
     m.score=m.local+freedom.newForbidden*180+freedom.net*75-freedom.gainedLegal*80;
@@ -312,7 +313,7 @@ function shouldSkipMoveForTerritoryAndStamina(chosen,team,occupiedCount){
   return false;
 }
 function applyRealtimeMove(id,color,chosen,name){const r=rooms[id],team=r.teams[color];r.consecutivePasses=0;team.stamina--;team.lastPlayTime=Date.now();team.isGenki=false;
-  r.recentBoards.push(boardKey(r.board));if(r.recentBoards.length>2)r.recentBoards.shift();r.board=chosen.sim.nextBoard;r.captures[color]+=chosen.capturedCount;
+  r.recentBoards.push(boardKey(r.board));r.board=chosen.sim.nextBoard;r.captures[color]+=chosen.capturedCount;
   r.lastMoves[color]={x:chosen.x,y:chosen.y};r.lastActors[color]=name;
   io.to(id).emit('boardUpdated',{...serializeRoomSnapshot(r),capturedCount:chosen.capturedCount,lastMoveInfo:{color,name,x:chosen.x,y:chosen.y,isPass:false,modelSource:r.lastModelSource}});
 }
@@ -411,7 +412,7 @@ function stepCardBotAction(roomId) {
   }
   if (!chosen) return endCardTurnServer(roomId, true);
   room.recentBoards.push(JSON.stringify(room.board));
-  if (room.recentBoards.length > 2) room.recentBoards.shift();
+  
   room.board = chosen.sim.nextBoard;
   room.captures[botColor] += chosen.sim.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y };
@@ -499,7 +500,7 @@ io.on('connection',socket=>{
     const sim=simulateBoardMove(r.board,r.boardSize,x,y,color,r.recentBoards);if(!sim)return;
     const name=r.users[socket.id]?.name||'プレイヤー';r.consecutivePasses=0;
     r.teams[color].stamina--;r.teams[color].lastPlayTime=Date.now();r.teams[color].isGenki=false;
-    r.recentBoards.push(boardKey(r.board));if(r.recentBoards.length>2)r.recentBoards.shift();r.board=sim.nextBoard;r.captures[color]+=sim.capturedCount;
+    r.recentBoards.push(boardKey(r.board));r.board=sim.nextBoard;r.captures[color]+=sim.capturedCount;
     r.lastMoves[color]={x,y};r.lastActors[color]=name;
     io.to(socket.roomId).emit('boardUpdated',{...serializeRoomSnapshot(r),capturedCount:sim.capturedCount,lastMoveInfo:{color,name,x,y,isPass:false,modelSource:r.lastModelSource}});
     if(!hasAnyLegalMove(r.board,r.boardSize,other(color),r.recentBoards))finishRoomByNoMoves(socket.roomId,other(color));
@@ -559,7 +560,7 @@ io.on('connection',socket=>{
   socket.on('cardPlayMove',({x,y}={})=>{const r=cardRooms[socket.cardRoomId];if(!r||r.gameOver)return;
     const color=r.seats[1]===socket.id?1:r.seats[2]===socket.id?2:0;if(!color||color!==r.currentTurn||r.remainingMoves<=0)return;
     const sim=simulateBoardMove(r.board,r.settings.boardSize,x,y,color,r.recentBoards);if(!sim)return socket.emit('cardError','着手できない場所です');
-    r.recentBoards.push(boardKey(r.board));if(r.recentBoards.length>2)r.recentBoards.shift();r.board=sim.nextBoard;r.captures[color]+=sim.capturedCount;
+    r.recentBoards.push(boardKey(r.board));r.board=sim.nextBoard;r.captures[color]+=sim.capturedCount;
     r.lastMoves[color]={x,y};r.turnMoves.push({x,y});r.remainingMoves--;
     io.to(`card_${socket.cardRoomId}`).emit('cardSound',{type:'stone',isCapture:sim.capturedCount>0});
     if(r.remainingMoves<=0)endCardTurnServer(socket.cardRoomId,false);else broadcastCardState(socket.cardRoomId);
