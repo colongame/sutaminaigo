@@ -369,6 +369,26 @@ function isOwnEye(board, boardSize, x, y, color) {
   return classifyPointEye(board, boardSize, x, y, color) === 'true';
 }
 
+function countTrueEyes(board, boardSize, color) {
+  let cnt = 0;
+  for (let y = 0; y < boardSize; y++) {
+    for (let x = 0; x < boardSize; x++) {
+      if (board[y][x] === 0 && classifyPointEye(board, boardSize, x, y, color) === 'true') {
+        cnt++;
+      }
+    }
+  }
+  return cnt;
+}
+
+function isFillingOwnEyeOrFalseEye(board, boardSize, x, y, color, nextBoard, eyeRegions) {
+  const eyeSz = eyeRegions.get(`${x},${y}`) || 0;
+  if (eyeSz >= 2 || isOwnEye(board, boardSize, x, y, color)) return true;
+  const beforeEyes = countTrueEyes(board, boardSize, color);
+  const afterEyes = countTrueEyes(nextBoard, boardSize, color);
+  return afterEyes < beforeEyes;
+}
+
 function findEyeRegions(board, boardSize, color) {
   const visited = Array.from({ length: boardSize }, () => Array(boardSize).fill(false));
   const pointSize = new Map();
@@ -564,17 +584,17 @@ function hasAnyLegalMove(board, boardSize, color, recentBoards = null) {
   return false;
 }
 
-function countForbiddenMoves(board, boardSize, color, recentBoards = null) {
+function analyzeLegalAndForbiddenMoves(board, boardSize, color, recentBoards = null) {
+  let legal = 0;
   let forbidden = 0;
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
       if (board[y][x] !== 0) continue;
-      if (!simulateBoardMove(board, boardSize, x, y, color, recentBoards)) {
-        forbidden++;
-      }
+      if (simulateBoardMove(board, boardSize, x, y, color, recentBoards)) legal++;
+      else forbidden++;
     }
   }
-  return forbidden;
+  return { legal, forbidden };
 }
 
 function evalOppBestCapture(board, boardSize, oppColor, limit = 24) {
@@ -1046,7 +1066,13 @@ function endCardTurnServer(roomId, wasPass = false) {
   const room = cardRooms[roomId]; if (!room || room.gameOver) return;
   if (wasPass && ++room.consecutivePasses >= 2) {
     room.gameOver = true;
-    room.resultData = { title: '双方パスにより終局しました', reason: `アゲハマ 黒: ${room.captures[1]} / 白: ${room.captures[2]}` };
+    const winnerText =
+      room.captures[1] > room.captures[2] ? '黒の勝ち' :
+      room.captures[2] > room.captures[1] ? '白の勝ち' : '引き分け';
+    room.resultData = {
+      title: `双方パスにより終局しました（${winnerText}）`,
+      reason: `アゲハマ 黒: ${room.captures[1]} / 白: ${room.captures[2]}`
+    };
     broadcastCardState(roomId);
     return;
   }
@@ -1067,44 +1093,55 @@ function stepCardBotAction(roomId) {
   const room = cardRooms[roomId]; if (!room || room.gameOver) return;
   const botColor = isCardBotId(room.seats[1]) && room.currentTurn === 1 ? 1 : isCardBotId(room.seats[2]) && room.currentTurn === 2 ? 2 : 0;
   if (!botColor || room.currentTurn !== botColor) return;
+
+  if (room.selectedCardIndex !== null && room.remainingMoves <= 0) {
+    endCardTurnServer(roomId, false);
+    return;
+  }
+
   const boardSize = normalizeBoardSize(room.settings.boardSize, SIZE);
   const oppColor = botColor === 1 ? 2 : 1;
   const pred = runCardBotInference(room, botColor);
   const candCoords = buildCandidateCoords(room.board, boardSize, botColor, boardSize === 19 ? 64 : 48);
 
-  const baseOppForbidden = countForbiddenMoves(room.board, boardSize, oppColor, room.recentBoards);
+  const baseOppStats = analyzeLegalAndForbiddenMoves(room.board, boardSize, oppColor, room.recentBoards);
+  const { pointSize: eyeRegions } = findEyeRegions(room.board, boardSize, botColor);
 
-  const legalMoves = candCoords
+  const evaluated = candCoords
     .map(([x, y]) => {
       const sim = simulateBoardMove(room.board, boardSize, x, y, botColor, room.recentBoards);
       if (!sim) return null;
 
-      const nextOppForbidden = countForbiddenMoves(sim.nextBoard, boardSize, oppColor, room.recentBoards);
-      const forbiddenDelta = nextOppForbidden - baseOppForbidden;
+      const nextOppStats = analyzeLegalAndForbiddenMoves(sim.nextBoard, boardSize, oppColor, room.recentBoards);
+      const legalShrink = Math.max(0, baseOppStats.legal - nextOppStats.legal);
+      const forbiddenDelta = nextOppStats.forbidden - baseOppStats.forbidden;
+      const isEyeFill =
+        sim.capturedCount === 0 &&
+        isFillingOwnEyeOrFalseEye(room.board, boardSize, x, y, botColor, sim.nextBoard, eyeRegions);
 
-      let score =
-        evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) +
-        sim.capturedCount * 20.0 +
-        forbiddenDelta * 12.0;
+      const modelScore = pred && pred.moveLogits ? pred.moveLogits[y * boardSize + x] : 0;
 
-      if (sim.capturedCount === 0 && forbiddenDelta <= 0) {
-        score -= 15.0;
-      }
-      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 35.0;
-      if (pred && pred.moveLogits) score += pred.moveLogits[y * boardSize + x] * 0.2;
+      let score = modelScore * 2.0;
+      if (nextOppStats.legal === 0) score += 2000.0;
+      score += sim.capturedCount * 35.0;
+      score += forbiddenDelta * 25.0;
+      score += legalShrink * 12.0;
+      score += evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) * 0.5;
+
+      if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 80.0;
+      if (isEyeFill) score -= 10000.0;
 
       return {
-        x, y, score,
+        x, y, score, isEyeFill,
         nextBoard: sim.nextBoard,
         capturedCount: sim.capturedCount,
-        forbiddenDelta,
-        myLibs: sim.myLibs
+        nextOppLegal: nextOppStats.legal
       };
     })
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
 
-  if (!legalMoves.length) {
+  if (!evaluated.length) {
     endCardTurnServer(roomId, true);
     return;
   }
@@ -1116,50 +1153,86 @@ function stepCardBotAction(roomId) {
     const baseTerr = computeTerritoryStats(room.board, boardSize).terr;
     const baseVal = baseLife + (baseTerr[botColor] - baseTerr[oppColor]) * 6.0;
 
-    let simB = room.board.map(r => [...r]);
-    let simRecent = [...room.recentBoards];
-    let totalCap = 0;
-    let totalForbDelta = 0;
-    const stepGains = {};
+    const simStates = [{
+      board: room.board.map(r => [...r]),
+      recent: [...room.recentBoards],
+      oppLegal: baseOppStats.legal,
+      oppForbidden: baseOppStats.forbidden,
+      captured: 0,
+      wastedMoves: 0
+    }];
 
     for (let step = 1; step <= 3; step++) {
-      const prevForb = countForbiddenMoves(simB, boardSize, oppColor, simRecent);
-      const cands = buildCandidateCoords(simB, boardSize, botColor, boardSize === 19 ? 48 : 36);
-      let bestStepMove = null;
-      let bestStepScore = -Infinity;
+      const prev = simStates[step - 1];
+      if (prev.oppLegal === 0) {
+        simStates.push({ ...prev, wastedMoves: prev.wastedMoves + 1 });
+        continue;
+      }
+      const cands = buildCandidateCoords(prev.board, boardSize, botColor, boardSize === 19 ? 48 : 36);
+      const prevEyes = findEyeRegions(prev.board, boardSize, botColor).pointSize;
+      let bestMove = null;
+      let bestScore = -Infinity;
+
       for (const [cx, cy] of cands) {
-        const s = simulateBoardMove(simB, boardSize, cx, cy, botColor, simRecent);
+        const s = simulateBoardMove(prev.board, boardSize, cx, cy, botColor, prev.recent);
         if (!s) continue;
-        const nextForb = countForbiddenMoves(s.nextBoard, boardSize, oppColor, simRecent);
-        const fDelta = nextForb - prevForb;
+        const nextStats = analyzeLegalAndForbiddenMoves(s.nextBoard, boardSize, oppColor, prev.recent);
+        const shrink = Math.max(0, prev.oppLegal - nextStats.legal);
+        const fDelta = nextStats.forbidden - prev.oppForbidden;
+        const eyeFill =
+          s.capturedCount === 0 &&
+          isFillingOwnEyeOrFalseEye(prev.board, boardSize, cx, cy, botColor, s.nextBoard, prevEyes);
+        const isWaste = eyeFill || (s.capturedCount === 0 && shrink === 0 && fDelta <= 0);
+
         let sc =
-          evaluateLifeAndDeath(s.nextBoard, boardSize, botColor) +
-          s.capturedCount * 24.0 +
-          fDelta * 12.0;
-        if (s.capturedCount === 0 && fDelta <= 0) sc -= 15.0;
+          (nextStats.legal === 0 ? 2000.0 : 0) +
+          shrink * 25.0 +
+          fDelta * 30.0 +
+          s.capturedCount * 30.0 +
+          evaluateLifeAndDeath(s.nextBoard, boardSize, botColor) * 0.5;
+        if (eyeFill) sc -= 10000.0;
+        else if (isWaste) sc -= 80.0;
         if (s.myLibs === 1 && s.capturedCount === 0) sc -= 35.0;
-        if (sc > bestStepScore) {
-          bestStepScore = sc;
-          bestStepMove = { ...s, fDelta };
+
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestMove = { s, nextStats, isWaste };
         }
       }
-      if (!bestStepMove) break;
-      simRecent.push(JSON.stringify(simB));
-      if (simRecent.length > 2) simRecent.shift();
-      simB = bestStepMove.nextBoard;
-      totalCap += bestStepMove.capturedCount;
-      totalForbDelta += bestStepMove.fDelta;
-      const afterLife = evaluateLifeAndDeath(simB, boardSize, botColor);
-      const afterTerr = computeTerritoryStats(simB, boardSize).terr;
-      stepGains[step] =
-        (afterLife + (afterTerr[botColor] - afterTerr[oppColor]) * 6.0 + totalCap * 24.0 + totalForbDelta * 12.0) - baseVal;
+
+      if (!bestMove) {
+        simStates.push({ ...prev, wastedMoves: prev.wastedMoves + 1 });
+        continue;
+      }
+      const nextRecent = [...prev.recent, JSON.stringify(prev.board)];
+      if (nextRecent.length > 2) nextRecent.shift();
+
+      simStates.push({
+        board: bestMove.s.nextBoard,
+        recent: nextRecent,
+        oppLegal: bestMove.nextStats.legal,
+        oppForbidden: bestMove.nextStats.forbidden,
+        captured: prev.captured + bestMove.s.capturedCount,
+        wastedMoves: prev.wastedMoves + (bestMove.isWaste ? 1 : 0)
+      });
     }
 
     for (let idx = 0; idx < 3; idx++) {
       const val = room.hands[botColor][idx];
-      if (stepGains[val] === undefined) continue;
-      let sc = stepGains[val] + (NEXT_CARD_MAP[val] - val) * 1.5;
-      if (val === 3 && stepGains[val] >= 28.0) sc += 14.0;
+      const st = simStates[val] || simStates[simStates.length - 1];
+      const afterLife = evaluateLifeAndDeath(st.board, boardSize, botColor);
+      const afterTerr = computeTerritoryStats(st.board, boardSize).terr;
+      const rawGain =
+        (afterLife + (afterTerr[botColor] - afterTerr[oppColor]) * 6.0) - baseVal +
+        st.captured * 30.0 +
+        (st.oppForbidden - baseOppStats.forbidden) * 30.0 +
+        Math.max(0, baseOppStats.legal - st.oppLegal) * 20.0 +
+        (st.oppLegal === 0 ? 2000.0 : 0);
+
+      const efficiency = rawGain / val;
+      const wastePenalty = st.wastedMoves * 140.0;
+      const overpayPenalty = (val === 3 && simStates[1].oppLegal === 0) ? 300.0 : 0;
+      let sc = efficiency * 0.6 + rawGain * 0.4 - wastePenalty - overpayPenalty;
       if (pred && pred.cardLogits) sc += pred.cardLogits[idx] * 2.0;
       if (sc > bestSlotScore) {
         bestSlotScore = sc;
@@ -1175,7 +1248,9 @@ function stepCardBotAction(roomId) {
     return;
   }
 
-  const chosen = legalMoves[0];
+  const nonEyeMoves = evaluated.filter(m => !m.isEyeFill);
+  const urgentMoves = evaluated.filter(m => m.nextOppLegal === 0 || m.capturedCount > 0);
+  const chosen = (nonEyeMoves.length ? nonEyeMoves : (urgentMoves.length ? urgentMoves : evaluated))[0];
 
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
