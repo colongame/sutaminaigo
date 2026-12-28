@@ -1143,7 +1143,7 @@ function stepCardBotAction(roomId) {
   const isEyeFillMove = (m) => {
     if (m.capturedCount > 0) return false;
     const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
-    return eyeSz >= 2 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
+    return eyeSz >= 3 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
   };
 
   const guardedMoves = legalMoves.filter((m) => {
@@ -1155,13 +1155,9 @@ function stepCardBotAction(roomId) {
     return true;
   });
 
-  const safeNoEyeMoves = legalMoves.filter((m) => !isEyeFillMove(m));
-  if (!guardedMoves.length && !safeNoEyeMoves.length) {
-    endCardTurnServer(roomId, true);
-    return;
-  }
+  const nonEyeMoves = legalMoves.filter((m) => !isEyeFillMove(m));
+  const chosen = (guardedMoves.length ? guardedMoves : (nonEyeMoves.length ? nonEyeMoves : legalMoves))[0];
 
-  const chosen = (guardedMoves.length ? guardedMoves : safeNoEyeMoves)[0];
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y }; room.turnMoves.push({ x: chosen.x, y: chosen.y });
