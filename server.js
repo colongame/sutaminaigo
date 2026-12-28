@@ -564,18 +564,17 @@ function hasAnyLegalMove(board, boardSize, color, recentBoards = null) {
   return false;
 }
 
-function countLegalMovesSampled(board, boardSize, color, maxCheck = 120) {
-  let count = 0;
-  let checked = 0;
+function countForbiddenMoves(board, boardSize, color, recentBoards = null) {
+  let forbidden = 0;
   for (let y = 0; y < boardSize; y++) {
     for (let x = 0; x < boardSize; x++) {
       if (board[y][x] !== 0) continue;
-      if (simulateBoardMove(board, boardSize, x, y, color, null)) count++;
-      checked++;
-      if (checked >= maxCheck) return count;
+      if (!simulateBoardMove(board, boardSize, x, y, color, recentBoards)) {
+        forbidden++;
+      }
     }
   }
-  return count;
+  return forbidden;
 }
 
 function evalOppBestCapture(board, boardSize, oppColor, limit = 24) {
@@ -1073,17 +1072,42 @@ function stepCardBotAction(roomId) {
   const pred = runCardBotInference(room, botColor);
   const candCoords = buildCandidateCoords(room.board, boardSize, botColor, boardSize === 19 ? 64 : 48);
 
+  const baseOppForbidden = countForbiddenMoves(room.board, boardSize, oppColor, room.recentBoards);
+
   const legalMoves = candCoords
     .map(([x, y]) => {
       const sim = simulateBoardMove(room.board, boardSize, x, y, botColor, room.recentBoards);
       if (!sim) return null;
-      let score = evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) + sim.capturedCount * 16.0;
+
+      const nextOppForbidden = countForbiddenMoves(sim.nextBoard, boardSize, oppColor, room.recentBoards);
+      const forbiddenDelta = nextOppForbidden - baseOppForbidden;
+
+      let score =
+        evaluateLifeAndDeath(sim.nextBoard, boardSize, botColor) +
+        sim.capturedCount * 20.0 +
+        forbiddenDelta * 12.0;
+
+      if (sim.capturedCount === 0 && forbiddenDelta <= 0) {
+        score -= 15.0;
+      }
       if (sim.myLibs === 1 && sim.capturedCount === 0) score -= 35.0;
       if (pred && pred.moveLogits) score += pred.moveLogits[y * boardSize + x] * 0.2;
-      return { x, y, score, nextBoard: sim.nextBoard, capturedCount: sim.capturedCount, myLibs: sim.myLibs };
+
+      return {
+        x, y, score,
+        nextBoard: sim.nextBoard,
+        capturedCount: sim.capturedCount,
+        forbiddenDelta,
+        myLibs: sim.myLibs
+      };
     })
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
+
+  if (!legalMoves.length) {
+    endCardTurnServer(roomId, true);
+    return;
+  }
 
   if (room.selectedCardIndex === null) {
     let bestSlot = 0;
@@ -1095,20 +1119,28 @@ function stepCardBotAction(roomId) {
     let simB = room.board.map(r => [...r]);
     let simRecent = [...room.recentBoards];
     let totalCap = 0;
+    let totalForbDelta = 0;
     const stepGains = {};
 
     for (let step = 1; step <= 3; step++) {
+      const prevForb = countForbiddenMoves(simB, boardSize, oppColor, simRecent);
       const cands = buildCandidateCoords(simB, boardSize, botColor, boardSize === 19 ? 48 : 36);
       let bestStepMove = null;
       let bestStepScore = -Infinity;
       for (const [cx, cy] of cands) {
         const s = simulateBoardMove(simB, boardSize, cx, cy, botColor, simRecent);
         if (!s) continue;
-        let sc = evaluateLifeAndDeath(s.nextBoard, boardSize, botColor) + s.capturedCount * 24.0;
+        const nextForb = countForbiddenMoves(s.nextBoard, boardSize, oppColor, simRecent);
+        const fDelta = nextForb - prevForb;
+        let sc =
+          evaluateLifeAndDeath(s.nextBoard, boardSize, botColor) +
+          s.capturedCount * 24.0 +
+          fDelta * 12.0;
+        if (s.capturedCount === 0 && fDelta <= 0) sc -= 15.0;
         if (s.myLibs === 1 && s.capturedCount === 0) sc -= 35.0;
         if (sc > bestStepScore) {
           bestStepScore = sc;
-          bestStepMove = s;
+          bestStepMove = { ...s, fDelta };
         }
       }
       if (!bestStepMove) break;
@@ -1116,9 +1148,11 @@ function stepCardBotAction(roomId) {
       if (simRecent.length > 2) simRecent.shift();
       simB = bestStepMove.nextBoard;
       totalCap += bestStepMove.capturedCount;
+      totalForbDelta += bestStepMove.fDelta;
       const afterLife = evaluateLifeAndDeath(simB, boardSize, botColor);
       const afterTerr = computeTerritoryStats(simB, boardSize).terr;
-      stepGains[step] = (afterLife + (afterTerr[botColor] - afterTerr[oppColor]) * 6.0 + totalCap * 24.0) - baseVal;
+      stepGains[step] =
+        (afterLife + (afterTerr[botColor] - afterTerr[oppColor]) * 6.0 + totalCap * 24.0 + totalForbDelta * 12.0) - baseVal;
     }
 
     for (let idx = 0; idx < 3; idx++) {
@@ -1141,43 +1175,8 @@ function stepCardBotAction(roomId) {
     return;
   }
 
-  if (!legalMoves.length) {
-    endCardTurnServer(roomId, true);
-    return;
-  }
+  const chosen = legalMoves[0];
 
-  const { pointSize: eyeRegions } = findEyeRegions(room.board, boardSize, botColor);
-  const baseOppCap = evalOppBestCapture(room.board, boardSize, oppColor, 20);
-  const baseOppLegal = countLegalMovesSampled(room.board, boardSize, oppColor, 120);
-
-  const isEyeFillMove = (m) => {
-    if (m.capturedCount > 0) return false;
-    const eyeSz = eyeRegions.get(`${m.x},${m.y}`) || 0;
-    return eyeSz >= 2 || isOwnEye(room.board, boardSize, m.x, m.y, botColor);
-  };
-
-  const doesReduceOppLegalMoves = (m) => {
-    if (m.capturedCount > 0) return false;
-    const nextOppLegal = countLegalMovesSampled(m.nextBoard, boardSize, oppColor, 120);
-    return nextOppLegal < baseOppLegal;
-  };
-
-  const preferredMoves = legalMoves.filter((m) => {
-    if (isEyeFillMove(m)) return false;
-    if (doesReduceOppLegalMoves(m)) return false;
-    const nextOppCap = evalOppBestCapture(m.nextBoard, boardSize, oppColor, 20);
-    const netLoss = nextOppCap - m.capturedCount;
-    if (nextOppCap >= 3 && netLoss >= 3) return false;
-    if (m.myLibs === 1 && m.capturedCount === 0 && nextOppCap > baseOppCap + 1) return false;
-    return true;
-  });
-
-  if (!preferredMoves.length) {
-    endCardTurnServer(roomId, true);
-    return;
-  }
-
-  const chosen = preferredMoves[0];
   room.recentBoards.push(JSON.stringify(room.board)); if (room.recentBoards.length > 2) room.recentBoards.shift();
   room.board = chosen.nextBoard; room.captures[botColor] += chosen.capturedCount;
   room.lastMoves[botColor] = { x: chosen.x, y: chosen.y }; room.turnMoves.push({ x: chosen.x, y: chosen.y });
