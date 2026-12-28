@@ -361,15 +361,14 @@ function endCardTurnServer(id,wasPass=false){const r=cardRooms[id];if(!r||r.game
 function stepCardBotAction(roomId) {
   const room = cardRooms[roomId];
   if (!room || room.gameOver) return;
-  const botColor = room.currentTurn;
-  if (!isCardBotId(room.seats[botColor])) return;
-  const size = normalizeBoardSize(room.settings.boardSize, SIZE);
-  const pred = runCardBotInference(room, botColor);
-  const useModel = size === 9 && pred && pred.moveLogits && pred.cardLogits &&
-    pred.moveLogits.length >= size * size && pred.cardLogits.length >= 3;
+  const color = room.currentTurn;
+  if (!isCardBotId(room.seats[color])) return;
+  const n = normalizeBoardSize(room.settings.boardSize, SIZE);
+  const opp = color === 1 ? 2 : 1;
+  const pred = runCardBotInference(room, color);
+  const useModel = n === 9 && pred && pred.moveLogits && pred.cardLogits;
 
-  // 9路は学習済みモデルを優先。教師の手をそのまま再現できるか検証する。
-  // pass_fc は学習されていないため使用しない。
+  // カード選択は学習済みモデルを尊重する（従来と同じ）。
   if (room.selectedCardIndex === null) {
     let slot = 0;
     if (useModel) {
@@ -379,47 +378,89 @@ function stepCardBotAction(roomId) {
         if (Number.isFinite(v) && v > best) { best = v; slot = i; }
       }
     } else {
-      const values = room.hands[botColor];
-      slot = values.indexOf(Math.max(...values));
+      slot = room.hands[color].indexOf(Math.max(...room.hands[color]));
     }
-    const value = room.hands[botColor][slot];
+    const value = room.hands[color][slot];
     room.selectedCardIndex = slot;
     room.remainingMoves = value;
-    room.hands[botColor][slot] = NEXT_CARD_MAP[value];
+    room.hands[color][slot] = NEXT_CARD_MAP[value];
     broadcastCardState(roomId, 'cardSound', { type: 'beep' });
     return;
   }
 
-  let chosen = null;
-  let bestScore = -Infinity;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const sim = simulateBoardMove(room.board, size, x, y, botColor, room.recentBoards);
-      if (!sim) continue;
-      let score;
-      if (useModel) {
-        // 自殺手、コウ、占有点のみ除外。学習済み着手logitを直接比較。
-        score = Number(pred.moveLogits[y * size + x]);
-      } else {
-        score = sim.capturedCount * 35 +
-          evaluateLifeAndDeath(sim.nextBoard, size, botColor) * 0.5;
-        if (isOwnEye(room.board, size, x, y, botColor)) score -= 10000;
-        if (sim.myLibs === 1) score -= 80;
-      }
-      if (!Number.isFinite(score)) continue;
-      if (score > bestScore) { bestScore = score; chosen = { x, y, sim }; }
-    }
+  const board = room.board;
+  const history = room.recentBoards;
+  const oldTerr = computeTerritoryStats(board, n);
+  const eyeSizes = findEyeRegions(board, n, color).pointSize;
+  const oldLife = evaluateLifeAndDeath(board, n, color);
+  const oldGroups = [];
+  const seen = new Set();
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (board[y][x] !== color || seen.has(`${x},${y}`)) continue;
+    const g = getGroupAndLibertiesGeneric(board, n, x, y);
+    for (const [gx, gy] of g.stones) seen.add(`${gx},${gy}`);
+    oldGroups.push(g);
   }
+  // 同じ空点を着手前後で比較。着手で埋めた座標は「新しい禁止点」に数えない。
+  const beforeLegal = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (board[y][x] === 0 && simulateBoardMove(board, n, x, y, opp, history))
+      beforeLegal[y * n + x] = 1;
+  }
+  let chosen = null, bestScore = -Infinity;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (board[y][x] !== 0) continue;
+    // 眼の内部を埋めない。捕獲手でも原則守る。
+    if (isOwnEye(board, n, x, y, color) || (eyeSizes.get(`${x},${y}`) || 0) >= 2) continue;
+    const sim = simulateBoardMove(board, n, x, y, color, history);
+    if (!sim || sim.myLibs <= 1) continue;
+    const next = sim.nextBoard;
+    let dangerous = false;
+    for (const g of oldGroups) {
+      if (g.liberties < 2) continue;
+      const [gx, gy] = g.stones[0];
+      if (next[gy][gx] !== color) continue;
+      if (getGroupAndLibertiesGeneric(next, n, gx, gy).liberties <= 1) {
+        dangerous = true; break;
+      }
+    }
+    if (dangerous) continue;
+    const nextTerr = computeTerritoryStats(next, n);
+    const myTerrDelta = nextTerr.terr[color] - oldTerr.terr[color];
+    const oppTerrDelta = nextTerr.terr[opp] - oldTerr.terr[opp];
+    const nextHistory = [...history, JSON.stringify(board)];
+    let newForbidden = 0, newlyLegal = 0, oppLegal = 0;
+    for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) {
+      if (next[yy][xx] !== 0) continue;
+      const idx = yy * n + xx;
+      const legal = !!simulateBoardMove(next, n, xx, yy, opp, nextHistory);
+      if (legal) oppLegal++;
+      if (board[yy][xx] !== 0) continue;
+      if (beforeLegal[idx] && !legal) newForbidden++;
+      if (!beforeLegal[idx] && legal) newlyLegal++;
+    }
+    const lifeDelta = evaluateLifeAndDeath(next, n, color) - oldLife;
+    const modelLogit = useModel ? Number(pred.moveLogits[y * n + x]) : 0;
+    const modelScore = Number.isFinite(modelLogit) ? Math.max(-10, Math.min(10, modelLogit)) * 2 : 0;
+    const score =
+      (oppLegal === 0 ? 100000 : 0) +
+      newForbidden * 150 - newlyLegal * 100 +
+      sim.capturedCount * 35 +
+      (myTerrDelta - oppTerrDelta) * 6 +
+      lifeDelta * 0.6 + modelScore -
+      (oldTerr.owner[y][x] === color && sim.capturedCount === 0 ? 60 : 0);
+    if (score > bestScore) { bestScore = score; chosen = { x, y, sim }; }
+  }
+  // 安全な手がないなら眼を埋めずにパスする。
   if (!chosen) return endCardTurnServer(roomId, true);
-  room.recentBoards.push(JSON.stringify(room.board));
-  
+  room.recentBoards.push(JSON.stringify(room.board)); // 全履歴保持（shiftしない）
   room.board = chosen.sim.nextBoard;
-  room.captures[botColor] += chosen.sim.capturedCount;
-  room.lastMoves[botColor] = { x: chosen.x, y: chosen.y };
+  room.captures[color] += chosen.sim.capturedCount;
+  room.lastMoves[color] = { x: chosen.x, y: chosen.y };
   room.turnMoves.push({ x: chosen.x, y: chosen.y });
-  room.remainingMoves -= 1;
+  room.remainingMoves--;
   if (room.settings.byoyomiSec > 0)
-    room.playerTimers[botColor].timeLeft = room.settings.byoyomiSec;
+    room.playerTimers[color].timeLeft = room.settings.byoyomiSec;
   room.lastTick = Date.now();
   io.to(`card_${roomId}`).emit('cardSound', {
     type: 'stone', isCapture: chosen.sim.capturedCount > 0
