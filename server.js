@@ -5,6 +5,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 process.on('uncaughtException', e => console.error('[uncaughtException]', e));
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
@@ -13,27 +14,66 @@ const CARD_BOT_ID='BOT_CARD_AI', CARD_BOT_BLACK_ID='BOT_CARD_BLACK', CARD_BOT_WH
 const SIZE=19, KOMI=0, MAX_STAMINA=10, NORMAL_INTERVAL=5000, GENKI_INTERVAL=4000, GENKI_THRESHOLD=6000;
 const DIRS=[[1,0],[-1,0],[0,1],[0,-1]], DIAG_DIRS=[[1,1],[1,-1],[-1,1],[-1,-1]];
 const NEXT_CARD_MAP={1:3,2:2,3:1}, SKILL_POOL=['destroy','agehama','move','shield','swap'];
+// 学習ログ（cycle 0..14）で card_rates[2] が ~0.85 付近まで寄るため軽く補正
+const CARD_BIAS = { 1: 0.15, 2: -0.25, 3: 0.15 };
 const normalizeBoardSize=(v,f=19)=>[9,13,19].includes(Number(v))?Number(v):f;
 const other=c=>3-c, key=(x,y)=>`${x},${y}`;
 const clone=b=>b.map(r=>r.slice());
 const boardKey=b=>JSON.stringify(b);
+function shortHash(raw) {
+  return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12);
+}
 function normalizeWeightsDict(raw) {
   if (!raw || typeof raw!=='object') return null;
   return Object.fromEntries(Object.entries(raw).map(([k,v])=>[k.replace(/^(?:module\.|net\.|model\.)+/,''),v]));
 }
-function loadOptionalJsonModel(names,label,env='GO_BOT_MODEL_PATH') {
+function loadOptionalJsonModel(names,label,env='GO_BOT_MODEL_PATH',currentHolder=null) {
   const paths=[process.env[env],...(Array.isArray(names)?names:[names]).flatMap(n=>[path.join(__dirname,n),path.join(__dirname,'models',n)])].filter(Boolean);
   for(const p of paths) try {
     if(!fs.existsSync(p)) continue;
-    const m=JSON.parse(fs.readFileSync(p,'utf8'));
+    const raw=fs.readFileSync(p,'utf8');
+    const hash=shortHash(raw);
+    const m=JSON.parse(raw);
     if(m.weights||m.state_dict) m.weights=normalizeWeightsDict(m.weights||m.state_dict);
-    if(m.weights||(Array.isArray(m.W1)&&Array.isArray(m.W2))) {console.log(`${label} 読み込み完了: ${p}`);return m;}
+    if(m.weights||(Array.isArray(m.W1)&&Array.isArray(m.W2))) {
+      m._path=p; m._hash=hash;
+      console.log(`${label} 読み込み完了: ${p} (sha256:${hash})`);
+      return m;
+    }
   } catch(e) {console.warn(`${label} 読込失敗: ${e.message}`);}
+  if (currentHolder && currentHolder.model) {
+    console.warn(`${label}: 新規読込失敗のため既存モデルを維持`);
+    return currentHolder.model;
+  }
   console.log(`${label}: モデル未配置、ルールベースで動作`);return null;
 }
+const cardModelHolder = { model: null };
 const realtimeBotModel=loadOptionalJsonModel('realtime_go_bot_lite.json','リアルタイムAI(19路)');
 const realtimeBotModel9=loadOptionalJsonModel(['stamina_go_3eye_trained.json','stamina_go_area_trained.json','realtime_go_bot_9.json','realtime_go_bot_lite_9.json','realtime_go_bot_9_best.json'],'リアルタイムAI(9路)','GO_BOT_9_MODEL_PATH');
-const cardBotModel=loadOptionalJsonModel(['card_go_bot_lite.json','card_go_bot_lite_19.json','turn_card_go_9_best.json','turn_card_go_9.json'],'カードAI','CARD_BOT_MODEL_PATH');
+let cardBotModel=loadOptionalJsonModel(['card_go_bot_lite.json','card_go_bot_lite_19.json','turn_card_go_9_best.json','turn_card_go_9.json','card_go_bot_lite_before_superko.json'],'カードAI','CARD_BOT_MODEL_PATH',cardModelHolder);
+cardModelHolder.model = cardBotModel;
+
+// 重みJSON差し替え時のホットリロード（書き込み途中のパース失敗は旧モデル維持）
+setInterval(() => {
+  const targetPath = cardBotModel?._path;
+  if (!targetPath || !fs.existsSync(targetPath)) return;
+  try {
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    const hash = shortHash(raw);
+    if (hash !== cardBotModel._hash) {
+      const prev = cardBotModel._hash;
+      const next = loadOptionalJsonModel([targetPath], 'カードAI(リロード)', 'CARD_BOT_MODEL_PATH', cardModelHolder);
+      if (next && next._hash !== prev) {
+        cardBotModel = next;
+        cardModelHolder.model = next;
+        console.log(`[card-ai] reloaded: ${prev} -> ${next._hash}`);
+      }
+    }
+  } catch (e) {
+    console.warn(`[card-ai] reload skipped: ${e.message}`);
+  }
+}, 5000);
+
 function conv2dRelu(input,weight,bias) {
   const H=input[0].length,W=input[0][0].length;
   return weight.map((woc,oc)=>Array.from({length:H},(_,y)=>Float32Array.from({length:W},(_,x)=>{
@@ -189,8 +229,6 @@ function analyzeLegalAndForbiddenMoves(board,n,color,recent=null) {
     if(simulateBoardMove(board,n,x,y,color,recent))legal++;else forbidden++;
   }return {legal,forbidden};
 }
-// 重要: 既に埋まった点を「新しい禁止手」として加算しない。
-// before/after の両方で空点の座標だけを比較する。
 function compareOpponentFreedom(before,after,n,opp,recentBefore,recentAfter) {
   let lostLegal=0,gainedLegal=0,newForbidden=0,legalAfter=0;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
@@ -204,8 +242,6 @@ function compareOpponentFreedom(before,after,n,opp,recentBefore,recentAfter) {
   }
   return {lostLegal,gainedLegal,newForbidden,legalAfter,net:lostLegal-gainedLegal};
 }
-// 眼の内部を埋めるのはスコア減点でなく候補から除外。
-// 連続した3空点は「3眼」ではないため、保守的に自陣の眼領域も守る。
 function protectedEyeMove(board,n,x,y,color,eyeRegions) {
   return isOwnEye(board,n,x,y,color)||(eyeRegions.get(key(x,y))||0)>=2;
 }
@@ -216,10 +252,8 @@ function groupRisk(board,n,color) {
   }return groups;
 }
 function isSelfDestructive(before,sim,n,color) {
-  // 着手した連の呼吸点1は、相手石を取った場合でも原則避ける。
   if(sim.myLibs<=1)return true;
   const after=sim.nextBoard;
-  // 着手で自分の既存の連をアタリにした場合は拒否。
   for(const g of groupRisk(before,n,color)){
     if(g.liberties<2)continue;
     const [x,y]=g.stones[0];if(after[y][x]!==color)continue;
@@ -237,7 +271,6 @@ function buildCandidateCoords(board,n,color,limit=n*n) {
   }
   pts.sort((a,b)=>b[0]-a[0]);return pts.slice(0,limit).map(p=>[p[1],p[2]]);
 }
-// 先に軽いルール検査で候補を絞り、重い全盤合法手比較は上位だけ。
 function evaluateSafeCandidates(board,n,color,recent,pred,options={}) {
   const eyes=findEyeRegions(board,n,color).pointSize;
   const beforeTerr=computeTerritoryStats(board,n),baseLife=evaluateLifeAndDeath(board,n,color);
@@ -255,8 +288,6 @@ function evaluateSafeCandidates(board,n,color,recent,pred,options={}) {
       capturedCount:sim.capturedCount,isMyTerritory:beforeTerr.owner[y][x]===color,ownEye:false,isMultiEyeFill:false});
   }
   preliminary.sort((a,b)=>b.local-a.local);
-  // 19路ではCPU負荷のため局所評価上位のみ深く比較する。
-  // したがって全ての禁止点増加手を発見できる保証はない。
   const maxDeep=options.maxDeep|| (n===19?Math.min(32,preliminary.length):preliminary.length);
   const shortlist=preliminary.slice(0,maxDeep);
   const opp=other(color),recentBefore=recent||[];
@@ -272,7 +303,19 @@ function evaluateSafeCandidates(board,n,color,recent,pred,options={}) {
 }
 const app=express(),server=http.createServer(app),io=new Server(server);
 app.use(express.static(path.join(__dirname,'public')));app.use(express.static(__dirname));
-app.get('/healthz',(_req,res)=>res.status(200).send('ok'));
+app.get('/healthz',(_req,res)=>res.status(200).json({
+  ok: true,
+  cardModel: cardBotModel ? { path: cardBotModel._path, hash: cardBotModel._hash } : null,
+}));
+app.post('/api/reload-card-model',(_req,res)=>{
+  try {
+    const next = loadOptionalJsonModel(['card_go_bot_lite.json','card_go_bot_lite_19.json','turn_card_go_9_best.json','turn_card_go_9.json','card_go_bot_lite_before_superko.json'],'カードAI(手動リロード)','CARD_BOT_MODEL_PATH',cardModelHolder);
+    if (next) { cardBotModel = next; cardModelHolder.model = next; }
+    res.json({ ok: true, model: cardBotModel ? { path: cardBotModel._path, hash: cardBotModel._hash } : null });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
 const sanitizeName=(s,i)=>typeof s==='string'&&s.trim()?s.trim().slice(0,16):`プレイヤー${i}`;
 const rooms={},cardRooms={};
 function createRoomState(boardSize=SIZE){
@@ -368,13 +411,15 @@ function stepCardBotAction(roomId) {
   const pred = runCardBotInference(room, color);
   const useModel = n === 9 && pred && pred.moveLogits && pred.cardLogits;
 
-  // カード選択は学習済みモデルを尊重する（従来と同じ）。
+  // カード選択は学習済みモデル＋card_rates[2]偏り補正を反映する
   if (room.selectedCardIndex === null) {
     let slot = 0;
     if (useModel) {
       let best = -Infinity;
       for (let i = 0; i < 3; i++) {
-        const v = Number(pred.cardLogits[i]);
+        const cardNum = room.hands[color][i];
+        const bias = CARD_BIAS[cardNum] ?? 0;
+        const v = Number(pred.cardLogits[i]) + bias;
         if (Number.isFinite(v) && v > best) { best = v; slot = i; }
       }
     } else {
@@ -401,7 +446,6 @@ function stepCardBotAction(roomId) {
     for (const [gx, gy] of g.stones) seen.add(`${gx},${gy}`);
     oldGroups.push(g);
   }
-  // 同じ空点を着手前後で比較。着手で埋めた座標は「新しい禁止点」に数えない。
   const beforeLegal = new Uint8Array(n * n);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     if (board[y][x] === 0 && simulateBoardMove(board, n, x, y, opp, history))
@@ -410,7 +454,6 @@ function stepCardBotAction(roomId) {
   let chosen = null, bestScore = -Infinity;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     if (board[y][x] !== 0) continue;
-    // 眼の内部を埋めない。捕獲手でも原則守る。
     if (isOwnEye(board, n, x, y, color) || (eyeSizes.get(`${x},${y}`) || 0) >= 2) continue;
     const sim = simulateBoardMove(board, n, x, y, color, history);
     if (!sim || sim.myLibs <= 1) continue;
@@ -451,9 +494,8 @@ function stepCardBotAction(roomId) {
       (oldTerr.owner[y][x] === color && sim.capturedCount === 0 ? 60 : 0);
     if (score > bestScore) { bestScore = score; chosen = { x, y, sim }; }
   }
-  // 安全な手がないなら眼を埋めずにパスする。
   if (!chosen) return endCardTurnServer(roomId, true);
-  room.recentBoards.push(JSON.stringify(room.board)); // 全履歴保持（shiftしない）
+  room.recentBoards.push(JSON.stringify(room.board));
   room.board = chosen.sim.nextBoard;
   room.captures[color] += chosen.sim.capturedCount;
   room.lastMoves[color] = { x: chosen.x, y: chosen.y };
